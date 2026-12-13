@@ -140,3 +140,12 @@ class CompetitorSyncState(Base):
     last_updated: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_failed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_skipped: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Live progress of the run holding the lock; null when idle so the status
+    # endpoint can tell "no run" apart from "a run that checked zero links".
+    running_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    running_done: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    running_updated: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    running_failed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # True when a manual run stopped at its time budget with links left; the
+    # next press continues from the oldest links.
+    last_partial: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

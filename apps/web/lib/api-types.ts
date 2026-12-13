@@ -445,6 +445,11 @@ export interface CompetitorSyncStatus {
   last_updated: number
   last_failed: number
   last_skipped: number
+  running_total: number | null
+  running_done: number | null
+  running_updated: number | null
+  running_failed: number | null
+  last_partial: boolean
 }
 
 export interface ApiError {

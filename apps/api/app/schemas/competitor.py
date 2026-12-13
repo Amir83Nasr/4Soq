@@ -174,3 +174,19 @@ class CompetitorSyncStatusOut(BaseModel):
     last_updated: int = Field(default=0, description="Listings updated in the last run.")
     last_failed: int = Field(default=0, description="Links that failed in the last run.")
     last_skipped: int = Field(default=0, description="Inactive links skipped in the last run.")
+    running_total: int | None = Field(
+        default=None, description="Links the current run will check, while it runs."
+    )
+    running_done: int | None = Field(
+        default=None, description="Links the current run has finished, while it runs."
+    )
+    running_updated: int | None = Field(
+        default=None, description="Links that succeeded so far in the current run."
+    )
+    running_failed: int | None = Field(
+        default=None, description="Links that failed so far in the current run."
+    )
+    last_partial: bool = Field(
+        default=False,
+        description="The last manual run stopped at its time budget with links left.",
+    )

@@ -6524,6 +6524,60 @@
             "title": "Last Skipped",
             "description": "Inactive links skipped in the last run.",
             "default": 0
+          },
+          "running_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Total",
+            "description": "Links the current run will check, while it runs."
+          },
+          "running_done": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Done",
+            "description": "Links the current run has finished, while it runs."
+          },
+          "running_updated": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Updated",
+            "description": "Links that succeeded so far in the current run."
+          },
+          "running_failed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Failed",
+            "description": "Links that failed so far in the current run."
+          },
+          "last_partial": {
+            "type": "boolean",
+            "title": "Last Partial",
+            "description": "The last manual run stopped at its time budget with links left.",
+            "default": false
           }
         },
         "type": "object",

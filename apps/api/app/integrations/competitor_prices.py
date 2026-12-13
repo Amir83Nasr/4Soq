@@ -989,12 +989,22 @@ def _fetch_digikala_api(product_id: str, client: httpx.Client | None = None) -> 
             active.close()
 
 
+def new_client() -> httpx.Client:
+    """A keep-alive HTTP client for repeated fetches by one worker thread."""
+    return httpx.Client(
+        timeout=_REQUEST_TIMEOUT,
+        follow_redirects=False,
+        trust_env=False,
+    )
+
+
 def fetch_competitor_price(
     store: str,
     url: str,
     *,
     size_hint: str | None = None,
     use_cache: bool = True,
+    client: httpx.Client | None = None,
 ) -> FetchedPrice:
     """Fetch one link's price.
 
@@ -1002,6 +1012,9 @@ def fetch_competitor_price(
     short-lived page cache; the manual «به‌روزرسانی قیمت رقبا» press uses it so
     the user always gets a fresh read. The store's politeness slot still spaces
     requests, so bypassing the cache cannot burst a store.
+
+    ``client`` lets a bulk worker reuse one connection pool across links; when
+    omitted, this call owns and closes a fresh client.
     """
     safe_url = _normalise_url(url, store)
     # One DigiFresh URL can back several catalog sizes, so the chosen size is
@@ -1016,7 +1029,9 @@ def fetch_competitor_price(
     # Previously robots.txt consumed a slot and the page waited another full
     # interval (~+5s on every cold check).
     _acquire_slot(store)
-    with httpx.Client(timeout=_REQUEST_TIMEOUT, follow_redirects=False, trust_env=False) as client:
+    owned = client is None
+    active = client if client is not None else new_client()
+    try:
         api_error: PriceFetchError | None = None
         if store == "digikala":
             # Bot traffic usually gets a JS-shell page without JSON-LD, so try
@@ -1024,7 +1039,7 @@ def fetch_competitor_price(
             product_id = _digikala_product_id(safe_url)
             if product_id is not None:
                 try:
-                    result = _fetch_digikala_api(product_id, client=client)
+                    result = _fetch_digikala_api(product_id, client=active)
                 except PriceFetchError as exc:
                     if exc.status in ("blocked", "not_found", "failed"):
                         raise
@@ -1036,13 +1051,13 @@ def fetch_competitor_price(
                     _cache_set(cache_key, result)
                     _log_fetched(store, safe_url, result)
                     return result
-        _robots_allows(safe_url, client=client)
+        _robots_allows(safe_url, client=active)
         # DigiFresh's size selector and Sofa's variation payload live in the
         # page body, so the head-only early exit must be disabled for them.
         _, html, _ = _request(
             safe_url,
             acquire_slot=False,
-            client=client,
+            client=active,
             early_exit=store not in {"digifresh", "sofa"},
         )
         if store == "digifresh":
@@ -1059,13 +1074,16 @@ def fetch_competitor_price(
                 # The API already answered this check; don't spend a second
                 # request to get the same failure.
                 raise api_error
-            result = _fetch_digikala_api(product_id, client=client)
+            result = _fetch_digikala_api(product_id, client=active)
         if result is None:
             raise PriceFetchError("unavailable", "قیمت معتبر در دادهٔ ساختاریافتهٔ صفحه پیدا نشد")
         result = replace(result, observed_at=datetime.now(UTC))
         _cache_set(cache_key, result)
         _log_fetched(store, safe_url, result)
         return result
+    finally:
+        if owned:
+            active.close()
 
 
 def _log_fetched(store: str, safe_url: str, result: FetchedPrice) -> None:

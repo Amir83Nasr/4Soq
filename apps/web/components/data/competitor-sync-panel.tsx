@@ -14,7 +14,7 @@ import { api, ApiRequestError, type CompetitorSyncStatus } from "@/lib/api"
 /** Poll while a run is active (fast) and when idle (catches completion). */
 const RUNNING_POLL_MS = 2_000
 const IDLE_POLL_MS = 45_000
-/** A run whose lock never clears must not poll forever. */
+/** A run that makes no progress for this many polls is treated as stuck. */
 const MAX_RUNNING_POLLS = 600
 
 interface Props {
@@ -74,6 +74,12 @@ export function CompetitorSyncPanel({
   const triggeringRef = useRef(false)
   const pollingRef = useRef(false)
   const pollsRef = useRef(0)
+  // Last completed-link count seen while running; advances reset the stuck
+  // counter so a long but progressing run is never reported as hung.
+  const lastProgressRef = useRef(0)
+  // The run those counters belong to, so a fresh run starts from zero even if
+  // the previous one advanced the count high.
+  const lastRunRef = useRef<string | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const onSyncedRef = useRef(onSynced)
@@ -120,7 +126,21 @@ export function CompetitorSyncPanel({
       try {
         const data = await api.competitorStatusSignal(controller.signal)
         if (cancelled) return
-        pollsRef.current = data.running ? pollsRef.current + 1 : 0
+        const runKey = data.running ? data.running_since : null
+        if (runKey !== lastRunRef.current) {
+          lastRunRef.current = runKey
+          lastProgressRef.current = 0
+          pollsRef.current = 0
+        }
+        const done = data.running_done ?? 0
+        if (!data.running) {
+          pollsRef.current = 0
+        } else if (done > lastProgressRef.current) {
+          lastProgressRef.current = done
+          pollsRef.current = 0
+        } else {
+          pollsRef.current += 1
+        }
         delay = data.running ? RUNNING_POLL_MS : IDLE_POLL_MS
         setStatus(data)
         onStatusRef.current?.(data.last_success_at)
@@ -142,6 +162,8 @@ export function CompetitorSyncPanel({
               ? `: ${toPersianDigits(data.last_error)}`
               : ""
             toast.error(`آخرین به‌روزرسانی قیمت رقبا ناموفق بود${detail}`)
+          } else if (data.last_partial) {
+            toast.info("مهلت این به‌روزرسانی تمام شد؛ برای ادامه دوباره بزنید.")
           } else {
             toast.success("قیمت رقبا به‌روزرسانی شد.")
           }
@@ -230,6 +252,14 @@ export function CompetitorSyncPanel({
   const busy = !primed || running
   const disabled = !primed || running
   const failed = status !== null && !running && lastRunFailed(status)
+  // Percentage of the current run's links; null before the first status tick
+  // and for a run with no active links (an indeterminate "running" state).
+  const progressTotal = status?.running_total ?? 0
+  const progressDone = status?.running_done ?? 0
+  const progressPercent =
+    progressTotal > 0
+      ? Math.min(100, Math.round((progressDone / progressTotal) * 100))
+      : null
 
   return (
     // Labeled buttons on every breakpoint (same look as all other buttons:
@@ -244,12 +274,17 @@ export function CompetitorSyncPanel({
         className="h-11 w-full justify-center gap-2 rounded-2xl sm:h-9"
       >
         <BusyRefreshIcon busy={busy} />
-        <span>به‌روزرسانی قیمت رقبا</span>
+        <span className="sm:hidden">
+          {running && progressPercent !== null
+            ? `در حال به‌روزرسانی ${toPersianDigits(progressPercent)}٪`
+            : "به‌روزرسانی قیمت رقبا"}
+        </span>
+        <span className="hidden sm:inline">به‌روزرسانی قیمت رقبا</span>
       </Button>
-      {/* Two-line reserve: short/long status states swap without moving
-          the content below. leading-4 locks the math (2 × 16px = min-h-8). */}
+      {/* Reserve the running layout (two text lines + the progress bar) so
+          short/long status states swap without moving the content below. */}
       <div
-        className="hidden min-h-8 w-full text-start text-xs leading-4 text-muted-foreground sm:block"
+        className="hidden min-h-10 w-full text-start text-xs leading-4 text-muted-foreground sm:block"
         aria-live="polite"
       >
         {loading ? (
@@ -261,7 +296,34 @@ export function CompetitorSyncPanel({
             <span className="sr-only">در حال بارگذاری وضعیت…</span>
           </span>
         ) : running ? (
-          <span>به‌روزرسانی قیمت رقبا در حال اجراست</span>
+          <div className="flex flex-col gap-0.5">
+            <span>
+              {progressPercent !== null
+                ? `${toPersianDigits(progressPercent)}٪ — ${toPersianDigits(progressDone)} از ${toPersianDigits(progressTotal)} لینک`
+                : "به‌روزرسانی قیمت رقبا در حال اجراست"}
+            </span>
+            {progressPercent !== null ? (
+              <>
+                <span>
+                  {toPersianDigits(status?.running_updated ?? 0)} موفق ·{" "}
+                  {toPersianDigits(status?.running_failed ?? 0)} ناموفق
+                </span>
+                <div
+                  role="progressbar"
+                  aria-label="پیشرفت به‌روزرسانی قیمت رقبا"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={progressPercent}
+                  className="h-1 w-full overflow-hidden rounded-full bg-muted"
+                >
+                  <div
+                    className="h-full rounded-full bg-primary transition-[width] duration-500 ease-out"
+                    style={{ width: `${progressPercent}%` }}
+                  />
+                </div>
+              </>
+            ) : null}
+          </div>
         ) : failed && status?.last_error ? (
           <span className="text-destructive">
             آخرین تلاش ناموفق بود
@@ -278,6 +340,7 @@ export function CompetitorSyncPanel({
           <span>
             آخرین به‌روزرسانی موفق:{" "}
             <RelativeMoment value={status.last_success_at} now={now} />
+            {status.last_partial ? " (ناقص — ادامه بدهید)" : null}
           </span>
         ) : (
           <span>هنوز قیمت رقبا به‌روزرسانی نشده است.</span>

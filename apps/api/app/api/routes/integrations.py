@@ -106,10 +106,15 @@ def _competitor_status(session: Session) -> CompetitorSyncStatusOut:
         last_updated=state.last_updated,
         last_failed=state.last_failed,
         last_skipped=state.last_skipped,
+        running_total=state.running_total,
+        running_done=state.running_done,
+        running_updated=state.running_updated,
+        running_failed=state.running_failed,
+        last_partial=state.last_partial,
     )
 
 
-def _run_competitor_manual() -> None:
+def _run_competitor_manual(acquired_at: datetime) -> None:
     """Worker thread — owns its own Session; the HTTP request has returned."""
     factory = sessionmaker(bind=get_engine(), autoflush=False, expire_on_commit=False)
     with factory() as session:
@@ -118,7 +123,9 @@ def _run_competitor_manual() -> None:
             # one independent Session per concurrent worker. `force` re-checks
             # every active link even when its stored price is still fresh — a
             # manual press must behave like the per-product link check.
-            CompetitorSyncService(session, session_factory=factory).run_acquired(force=True)
+            CompetitorSyncService(
+                session, session_factory=factory, acquired_at=acquired_at
+            ).run_acquired(force=True)
         except Exception:  # noqa: BLE001 — failure is recorded in sync state
             log.exception("manual competitor refresh failed")
 
@@ -305,11 +312,14 @@ def competitors_sync(
 ) -> CompetitorSyncRunOut:
     service = CompetitorSyncService(session)
     try:
-        service.acquire()
+        acquired_at = service.acquire()
     except CompetitorSyncBusyError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
     threading.Thread(
-        target=_run_competitor_manual, name="competitor-sync-manual", daemon=True
+        target=_run_competitor_manual,
+        args=(acquired_at,),
+        name="competitor-sync-manual",
+        daemon=True,
     ).start()
     return CompetitorSyncRunOut(status="running", message="به‌روزرسانی قیمت رقبا آغاز شد")
 

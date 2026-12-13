@@ -1,24 +1,28 @@
 """Manual competitor link management and safe page parsing."""
 
 import threading
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from pytest import MonkeyPatch
-from sqlalchemy import delete, text
+from sqlalchemy import create_engine, delete, select, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.database import get_engine
+from app.core.database import Base, get_engine
 from app.integrations import competitor_prices as prices
 from app.integrations.competitor_prices import FetchedPrice, PriceFetchError, _price_from_html
-from app.models import CompetitorListing, Product
+from app.models import CompetitorListing, CompetitorPriceObservation, Product
 from app.models.competitor import CompetitorSyncState
+from app.repositories.competitor_sync import CompetitorSyncStateRepository
 from app.services.competitor_sync import (
     CompetitorSyncBusyError,
     CompetitorSyncService,
@@ -896,6 +900,26 @@ def _seed_two_products_with_links(client: TestClient) -> tuple[int, int]:
     return first_id, second_id
 
 
+def _thread_safe_engine(tmp_path: Path) -> Engine:
+    """A file-backed copy of the seeded database for the threaded sync tests.
+
+    The shared in-memory StaticPool exposes one DBAPI connection, so worker
+    sessions and the progress heartbeat would use it concurrently. A file
+    database gives each Session its own connection, like PostgreSQL.
+    """
+    engine = create_engine(
+        f"sqlite+pysqlite:///{tmp_path / 'sync.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    Base.metadata.create_all(engine)
+    with get_engine().connect() as source, engine.begin() as target:
+        for table in Base.metadata.sorted_tables:
+            rows = [dict(row._mapping) for row in source.execute(select(table))]
+            if rows:
+                target.execute(table.insert(), rows)
+    return engine
+
+
 def test_global_sync_refreshes_every_active_link(
     client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
 ) -> None:
@@ -1022,16 +1046,18 @@ def test_scheduled_competitor_sync_skips_while_locked(
 
 
 def test_global_sync_runs_different_stores_concurrently(
-    client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
+    client: TestClient, monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
     """Workers must overlap across stores, each with its own Session."""
     _seed_two_products_with_links(client)
+    engine = _thread_safe_engine(tmp_path)
     # Another test may have left a long-held lock in the shared state row.
-    state = db_session.get(CompetitorSyncState, 1)
-    if state is not None:
-        state.lock_until = None
-        state.running_since = None
-        db_session.commit()
+    with Session(engine) as state_session:
+        state = state_session.get(CompetitorSyncState, 1)
+        if state is not None:
+            state.lock_until = None
+            state.running_since = None
+            state_session.commit()
     barrier = threading.Barrier(2, timeout=15)
     seen: list[str] = []
 
@@ -1041,15 +1067,16 @@ def test_global_sync_runs_different_stores_concurrently(
         return FetchedPrice(Decimal("27000000"), "IRR", True, datetime.now(UTC))
 
     monkeypatch.setattr("app.services.competitor_check.fetch_competitor_price", blocking_fetch)
-    factory = sessionmaker(bind=get_engine(), autoflush=False, expire_on_commit=False)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with factory() as session:
         result = CompetitorSyncService(session, session_factory=factory).run()
     assert (result.checked, result.updated, result.failed) == (2, 2, 0)
     assert sorted(seen) == ["digikala", "technolife"]
 
-    rows = db_session.query(CompetitorListing).all()
-    assert len(rows) == 2
-    assert all(row.status == "success" for row in rows)
+    with Session(engine) as session:
+        rows = session.query(CompetitorListing).all()
+        assert len(rows) == 2
+        assert all(row.status == "success" for row in rows)
 
 
 def test_blocked_fetch_does_not_throttle_the_next_check(
@@ -1087,7 +1114,7 @@ def test_blocked_fetch_does_not_throttle_the_next_check(
 
 
 def test_global_sync_uses_one_worker_per_store(
-    client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
+    client: TestClient, monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
     """Links of one store stay in a single worker; stores run in parallel."""
     first_id, second_id = _seed_two_products_with_links(client)
@@ -1102,6 +1129,7 @@ def test_global_sync_uses_one_worker_per_store(
         json={"store": "digikala", "url": "https://www.digikala.com/product/dkp-654321/"},
     )
     assert created.status_code == 201, created.text
+    engine = _thread_safe_engine(tmp_path)
 
     barrier = threading.Barrier(2, timeout=15)
     digikala_calls = 0
@@ -1123,7 +1151,7 @@ def test_global_sync_uses_one_worker_per_store(
         return FetchedPrice(Decimal("27000000"), "IRR", True, datetime.now(UTC))
 
     monkeypatch.setattr("app.services.competitor_check.fetch_competitor_price", tracking_fetch)
-    factory = sessionmaker(bind=get_engine(), autoflush=False, expire_on_commit=False)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with factory() as session:
         result = CompetitorSyncService(session, session_factory=factory).run()
     assert (result.checked, result.updated, result.failed) == (3, 3, 0)
@@ -1145,7 +1173,9 @@ def test_global_sync_skips_links_with_fresh_price(
 
     fetched: list[tuple[str, bool]] = []
 
-    def tracking_fetch(store: str, _url: str, *, use_cache: bool = True) -> FetchedPrice:
+    def tracking_fetch(
+        store: str, _url: str, *, use_cache: bool = True, client: object | None = None
+    ) -> FetchedPrice:
         fetched.append((store, use_cache))
         return FetchedPrice(Decimal("27000000"), "IRR", True, datetime.now(UTC))
 
@@ -1160,3 +1190,164 @@ def test_global_sync_skips_links_with_fresh_price(
     result = CompetitorSyncService(db_session).run(force=True)
     assert (result.checked, result.updated, result.failed, result.skipped) == (2, 2, 0, 0)
     assert sorted(fetched) == [("digikala", False), ("technolife", False)]
+
+
+def test_sync_status_reports_live_progress(client: TestClient, db_session: Session) -> None:
+    login(client)
+    service = CompetitorSyncService(db_session)
+    acquired_at = service.acquire()
+    repo = CompetitorSyncStateRepository(db_session)
+    assert repo.heartbeat(
+        acquired_at=acquired_at,
+        lock_seconds=60,
+        total=10,
+        done=3,
+        updated=2,
+        failed=1,
+    )
+
+    body = client.get("/api/v1/integrations/competitors/status").json()
+    assert body["running"] is True
+    assert body["running_total"] == 10
+    assert body["running_done"] == 3
+    assert body["running_updated"] == 2
+    assert body["running_failed"] == 1
+    assert body["last_partial"] is False
+
+    assert repo.release(acquired_at=acquired_at, success=True)
+    body = client.get("/api/v1/integrations/competitors/status").json()
+    assert body["running"] is False
+    assert body["running_total"] is None
+    assert body["running_done"] is None
+    assert body["running_updated"] is None
+    assert body["running_failed"] is None
+
+
+def test_run_mutations_from_a_lost_lock_are_ignored(
+    client: TestClient, db_session: Session
+) -> None:
+    """A run that outlived its lock must not clobber the next run's state."""
+    login(client)
+    repo = CompetitorSyncStateRepository(db_session)
+    now = datetime.now(UTC)
+    assert repo.try_acquire(now=now, lock_seconds=60)
+    stranger = now + timedelta(seconds=1)
+    assert repo.heartbeat(acquired_at=stranger, lock_seconds=60, done=1) is False
+    assert (
+        repo.record_result(
+            acquired_at=stranger,
+            attempted_at=now,
+            success_at=now,
+            checked=1,
+            updated=1,
+            failed=0,
+            skipped=0,
+        )
+        is False
+    )
+    assert repo.release(acquired_at=stranger, success=True) is False
+
+    db_session.expire_all()
+    state = repo.get()
+    assert state.lock_until is not None
+    assert state.running_since is not None
+
+    assert repo.release(acquired_at=now, success=True) is True
+    db_session.expire_all()
+    assert repo.get().lock_until is None
+
+
+def test_force_sync_updates_the_same_daily_observation(
+    client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
+) -> None:
+    """Repeated checks on one UTC day update today's row, not the whole history."""
+    _seed_two_products_with_links(client)
+
+    def fixed_fetch(_store: str, _url: str, **_kwargs: object) -> FetchedPrice:
+        return FetchedPrice(Decimal("27000000"), "IRR", True, datetime.now(UTC))
+
+    monkeypatch.setattr("app.services.competitor_check.fetch_competitor_price", fixed_fetch)
+    CompetitorSyncService(db_session).run(force=True)
+    CompetitorSyncService(db_session).run(force=True)
+
+    rows = db_session.query(CompetitorPriceObservation).all()
+    assert len(rows) == 2  # one per listing, not one per run
+    assert {row.price for row in rows} == {Decimal("27000000")}
+
+
+def test_manual_refresh_checks_the_oldest_links_first(
+    client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
+) -> None:
+    """The most outdated link is fetched first, so a budget stop favours it."""
+    _seed_two_products_with_links(client)
+    rows = db_session.query(CompetitorListing).all()
+    assert {row.store for row in rows} == {"digikala", "technolife"}
+    now = datetime.now(UTC)
+    for row in rows:
+        # The technolife link is a day older than the digikala one.
+        row.last_success_at = now - timedelta(days=2 if row.store == "technolife" else 1)
+    db_session.commit()
+
+    order: list[str] = []
+
+    def tracking_fetch(store: str, _url: str, **_kwargs: object) -> FetchedPrice:
+        order.append(store)
+        return FetchedPrice(Decimal("27000000"), "IRR", True, datetime.now(UTC))
+
+    monkeypatch.setattr("app.services.competitor_check.fetch_competitor_price", tracking_fetch)
+    CompetitorSyncService(db_session).run(force=True)
+    assert order == ["technolife", "digikala"]
+
+
+def test_manual_time_budget_stops_with_links_left(
+    client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
+) -> None:
+    """A spent budget stops a store worker before its next queued link."""
+    login(client)
+    service = CompetitorSyncService(db_session, session_factory=lambda: db_session)
+    acquired_at = service.acquire()
+
+    def fake_check_store(
+        listing_ids: list[int],
+        *,
+        use_cache: bool,
+        on_done: Any,
+        stop: Any,
+    ) -> dict[int, bool]:
+        results: dict[int, bool] = {}
+        for listing_id in listing_ids:
+            if stop is not None and stop.is_set():
+                break
+            time.sleep(0.05)
+            results[listing_id] = True
+            on_done(True)
+        return results
+
+    monkeypatch.setattr(service, "_check_store", fake_check_store)
+    monkeypatch.setattr("app.services.competitor_sync.PROGRESS_FLUSH_SECONDS", 0.01)
+    rows: list[Any] = [
+        SimpleNamespace(id=1, store="digikala"),
+        SimpleNamespace(id=2, store="digikala"),
+    ]
+    results, partial = service._check_many(
+        rows,
+        force=True,
+        acquired_at=acquired_at,
+        deadline=time.monotonic() + 0.01,
+    )
+    assert partial is True
+    assert len(results) == 1
+
+    service._state.record_result(
+        acquired_at=acquired_at,
+        attempted_at=acquired_at,
+        success_at=datetime.now(UTC),
+        checked=len(results),
+        updated=1,
+        failed=0,
+        skipped=1,
+        partial=partial,
+    )
+    body = client.get("/api/v1/integrations/competitors/status").json()
+    assert body["last_partial"] is True
+    service._state.release(acquired_at=acquired_at, success=True)
