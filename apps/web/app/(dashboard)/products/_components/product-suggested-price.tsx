@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 
 import { Price } from "@workspace/ui/persian/price"
-import { formatPersianNumber } from "@workspace/ui/lib/number"
+import { formatPersianPercent } from "@workspace/ui/lib/number"
 import { cn } from "@workspace/ui/lib/utils"
 
 import { api, type ProductOut } from "@/lib/api"
@@ -16,14 +16,6 @@ import {
   toSuggestedPriceWeights,
   type SuggestedPriceWeights,
 } from "@/lib/suggested-price"
-
-function formatPercent(value: number): string {
-  const rounded = Math.round(value * 10) / 10
-  const clean = Object.is(rounded, -0) ? 0 : rounded
-  return `${clean > 0 ? "+" : clean < 0 ? "−" : ""}${formatPersianNumber(
-    Math.abs(clean).toFixed(1).replace(/\.0$/, "")
-  )}٪`
-}
 
 export function ProductSuggestedPrice({ product }: { product: ProductOut }) {
   const [weights, setWeights] = useState<SuggestedPriceWeights | null>(null)
@@ -47,18 +39,15 @@ export function ProductSuggestedPrice({ product }: { product: ProductOut }) {
 
   const topGroup = product.top_group ?? "لوازم خانگی"
   // The formula follows the per-product mode; the category supplies the shared
-  // weight and picks which similar-product store to display.
+  // weight. The picked link comes from the same helper as the table, so both
+  // views agree on the competitor (including similar-product rows).
   const exact = product.pricing_mode === "exact_competitor"
   const weight = weights?.[topGroup] ?? null
-  const fresh = product.competitor_prices.filter(
-    (price) => price.is_fresh && price.price !== null
+  const competitor = competitorForRow(
+    product.competitor_prices,
+    "best",
+    topGroup
   )
-  const competitor = exact
-    ? competitorForRow(fresh, "best", topGroup)
-    : (product.competitor_prices.find(
-        (price) =>
-          price.store === (topGroup === "مبلمان" ? "sofa" : "digifresh")
-      ) ?? null)
   const amount = toTomanAmount(
     competitor?.price ?? null,
     competitor?.currency ?? null
@@ -120,7 +109,8 @@ export function ProductSuggestedPrice({ product }: { product: ProductOut }) {
                   : "bg-muted text-muted-foreground"
             )}
           >
-            {formatPercent(changePercent)} نسبت به قیمت فعلی
+            {formatPersianPercent(changePercent, { signed: true })} نسبت به قیمت
+            فعلی
           </span>
         ) : null}
       </div>

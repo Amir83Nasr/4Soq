@@ -332,6 +332,84 @@ def test_products_csv_all_export_names_the_cheapest_derived_columns(client: Test
     assert "تغییرات قیمت ارزانترین رقیب" in headers
 
 
+def test_products_csv_best_market_uses_the_cheapest_priced_store(client: TestClient) -> None:
+    """The "cheapest rival" column must agree with the table, not the slot order."""
+    from sqlalchemy.orm import Session
+
+    from app.core.database import get_engine
+    from app.models import Product
+
+    product_id = _product_id(client)
+    with Session(get_engine()) as db:
+        product = db.get(Product, product_id)
+        assert product is not None
+        product.main_group_name = "لوازم خانگی یخچال"
+        db.commit()
+
+    # DigiKala is the first slot but TechnoLife is cheaper; `best` must pick it.
+    _add_manual_listing(client, product_id, store="digikala", price=26_000_000)
+    _add_manual_listing(
+        client,
+        product_id,
+        store="technolife",
+        url="https://www.technolife.com/product-654321",
+        price=25_000_000,
+    )
+
+    rows = _rows(
+        client.get(
+            "/api/v1/exports/products.csv",
+            params={
+                "columns": "name,competitor_price,price_diff",
+                "market": "best",
+            },
+        )
+    )
+    headers = rows[0]
+    row = rows[1]
+
+    assert row[headers.index("قیمت ارزانترین رقیب")] == "۲۵۰۰۰۰۰۰"
+    assert row[headers.index("اختلاف قیمت با ارزانترین رقیب")] == "۳۰۰٪ گران‌تر"
+
+
+def test_suggested_price_rounds_half_up_like_the_table(client: TestClient) -> None:
+    """100m vs 100,000,001 with weight 0.5 is 100,000,000.5 → half-up."""
+    from sqlalchemy.orm import Session
+
+    from app.core.database import get_engine
+    from app.models import Product
+
+    login(client)
+    saved = client.put(
+        "/api/v1/settings",
+        json={"suggested_price_formulas": [{"top_group": "لوازم خانگی", "weight": 0.5}]},
+    )
+    assert saved.status_code == 200, saved.text
+
+    product_id = _product_id(client)
+    with Session(get_engine()) as db:
+        product = db.get(Product, product_id)
+        assert product is not None
+        product.main_group_name = "لوازم خانگی یخچال"
+        db.commit()
+    _add_manual_listing(client, product_id, price=100_000_001)
+
+    rows = _rows(
+        client.get(
+            "/api/v1/exports/products.csv",
+            params={
+                "q": "FR-1",
+                "columns": "name,suggested_price",
+                "market": "digikala",
+            },
+        )
+    )
+    headers = rows[0]
+    row = rows[1]
+
+    assert row[headers.index("قیمت پیشنهادی (تومان)")] == "۱۰۰۰۰۰۰۰۱", rows
+
+
 def test_products_csv_all_export_sorts_by_category(client: TestClient) -> None:
     from sqlalchemy.orm import Session
 

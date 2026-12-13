@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from datetime import UTC, date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
@@ -149,6 +149,30 @@ def _to_toman(price: float | Decimal | None, currency: str | None) -> Decimal | 
     return amount / 10 if currency == "IRR" else amount
 
 
+def _round_half_up(value: float) -> int:
+    """Round money half away from zero, like the browser's `Math.round`.
+
+    Python's built-in `round` is banker's rounding, which made the CSV export
+    disagree with the table by one toman for exact .5 amounts.
+    """
+    return int(Decimal(str(value)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def _cheapest_priced(available: list[CompetitorPriceOut]) -> CompetitorPriceOut | None:
+    """Lowest-priced link in toman — the table's `best` rule, reused by the CSV."""
+    winner: CompetitorPriceOut | None = None
+    winner_amount: Decimal | None = None
+    for price in available:
+        if price.price is None:
+            continue
+        amount = _to_toman(price.price, price.currency)
+        if amount is None:
+            continue
+        if winner_amount is None or amount < winner_amount:
+            winner, winner_amount = price, amount
+    return winner
+
+
 def _format_percent_magnitude(percent: float) -> str:
     rounded = round(percent * 10) / 10
     if rounded == 0:
@@ -180,7 +204,7 @@ def _suggested_price_for(
     blended = weight * competitor_price + (1 - weight) * base_price
     low = min(base_price, competitor_price)
     high = max(base_price, competitor_price)
-    return round(min(max(blended, low), high))
+    return _round_half_up(min(max(blended, low), high))
 
 
 def _suggested_price_from_daily_change(
@@ -191,7 +215,7 @@ def _suggested_price_from_daily_change(
     if base_price <= 0 or weight < 0 or weight > 1:
         return None
     value = base_price * (1 + (weight * change_percent) / 100)
-    return round(max(value, 0))
+    return _round_half_up(max(value, 0))
 
 
 def _apply_price_bounds(
@@ -214,7 +238,7 @@ def _apply_price_bounds(
         if allowed_increase_percent is None or allowed_increase_percent < 0
         else base_price * (1 + allowed_increase_percent / 100)
     )
-    return round(min(max(suggested, floor), ceiling))
+    return _round_half_up(min(max(suggested, floor), ceiling))
 
 
 def _normalize_columns(columns: list[str] | None) -> list[str]:
@@ -389,16 +413,14 @@ class ExportService:
             return COMPETITOR_STATUS_LABELS.get(str(status) if status else "", "لینک ثبت نشده")
 
         if market == "best":
-            # The first store in the category's ordered map with a price wins;
-            # if none has one, keep the first link so its status is displayed.
+            # The CSV column is labelled "cheapest rival", so use the same rule
+            # as the table: the priced link with the lowest toman amount. When
+            # nothing is priced, keep the first link so its status is displayed.
             linked = [
                 next((p for p in prices if p.store == store), None) for store in tracked_stores
             ]
             available = [p for p in linked if p is not None]
-            competitor = next(
-                (p for p in available if p.price is not None),
-                available[0] if available else None,
-            )
+            competitor = _cheapest_priced(available) or (available[0] if available else None)
         else:
             competitor = (
                 next((p for p in prices if p.store == market), None)

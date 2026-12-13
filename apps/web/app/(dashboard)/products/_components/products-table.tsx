@@ -19,7 +19,11 @@ import { Button } from "@workspace/ui/primitives/button"
 import { EmptyState } from "@workspace/ui/feedback/state"
 import { Price } from "@workspace/ui/persian/price"
 import { PersianNumber } from "@workspace/ui/persian/persian-number"
-import { formatPersianNumber } from "@workspace/ui/lib/number"
+import {
+  formatPersianNumber,
+  formatPersianPercent,
+  isZeroPercent,
+} from "@workspace/ui/lib/number"
 import { cn } from "@workspace/ui/lib/utils"
 import { Skeleton } from "@workspace/ui/primitives/skeleton"
 import {
@@ -81,11 +85,6 @@ interface TableProps {
 function diffPercent(ours: number, theirs: number | null): number | null {
   if (theirs === null || theirs <= 0 || ours <= 0) return null
   return ((ours - theirs) / theirs) * 100
-}
-
-// درصدها به صورت عدد صحیح نمایش داده میشود؛ اعشار اضافهای ندارد.
-function formatWholePercentMagnitude(percent: number): string {
-  return `${formatPersianNumber(Math.round(Math.abs(percent)))}٪`
 }
 
 // Empty competitor cells carry a short label plus a longer reason on hover.
@@ -461,7 +460,7 @@ export const ProductsTable = memo(function ProductsTable(props: TableProps) {
                   <TableCell className="text-center">
                     {!exact || pct === null ? (
                       <span className="text-muted-foreground">—</span>
-                    ) : Math.round(pct) === 0 ? (
+                    ) : isZeroPercent(pct) ? (
                       <span
                         className="block text-xs text-muted-foreground"
                         title={`${marketLabel}: بدون اختلاف`}
@@ -473,9 +472,9 @@ export const ProductsTable = memo(function ProductsTable(props: TableProps) {
                         className={`block text-xs font-medium ${
                           pct > 0 ? "text-destructive" : "text-success"
                         }`}
-                        title={`${marketLabel}: ${formatWholePercentMagnitude(pct)} ${pct > 0 ? "گران‌تر" : "ارزان‌تر"} از رقیب`}
+                        title={`${marketLabel}: ${formatPersianPercent(pct)} ${pct > 0 ? "گران‌تر" : "ارزان‌تر"} از رقیب`}
                       >
-                        {formatWholePercentMagnitude(pct)}{" "}
+                        {formatPersianPercent(pct)}{" "}
                         {pct > 0 ? "گران‌تر" : "ارزان‌تر"}
                       </span>
                     )}
@@ -543,9 +542,9 @@ export const ProductsTable = memo(function ProductsTable(props: TableProps) {
                         className={`block text-xs font-medium ${
                           dailyChange > 0 ? "text-destructive" : "text-success"
                         }`}
-                        title={`تغییر روزانه قیمت رقبا ${formatWholePercentMagnitude(dailyChange)} ${dailyChange > 0 ? "افزایش" : "کاهش"} نسبت به روز قبل`}
+                        title={`تغییر روزانه قیمت رقبا ${formatPersianPercent(dailyChange)} ${dailyChange > 0 ? "افزایش" : "کاهش"} نسبت به روز قبل`}
                       >
-                        {formatWholePercentMagnitude(dailyChange)}{" "}
+                        {formatPersianPercent(dailyChange)}{" "}
                         {dailyChange > 0 ? "افزایش" : "کاهش"}
                       </span>
                     )}

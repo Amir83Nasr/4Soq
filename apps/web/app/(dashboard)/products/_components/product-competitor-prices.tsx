@@ -19,7 +19,7 @@ import { Skeleton } from "@workspace/ui/primitives/skeleton"
 import { toast } from "@workspace/ui/primitives/sonner"
 import { Price } from "@workspace/ui/persian/price"
 import { PersianDateTime } from "@workspace/ui/persian/persian-date"
-import { formatPersianNumber } from "@workspace/ui/lib/number"
+import { formatPersianPercent } from "@workspace/ui/lib/number"
 import { toTomanAmount } from "@/lib/money"
 import {
   ApiRequestError,
@@ -72,13 +72,6 @@ function isUrlMatchingStore(url: string, store: CompetitorStore): boolean {
   } catch {
     return true
   }
-}
-
-function formatSignedPercent(value: number): string {
-  const rounded = Math.round(value * 10) / 10
-  const clean = Object.is(rounded, -0) ? 0 : rounded
-  const abs = Math.abs(clean).toFixed(1).replace(/\.0$/, "")
-  return `${clean > 0 ? "+" : clean < 0 ? "−" : ""}${formatPersianNumber(abs)}٪`
 }
 
 function listingStoreLabel(listing: CompetitorListing): string {
@@ -241,7 +234,9 @@ function FilledSlotCard({
                     : "text-muted-foreground"
               }`}
             >
-              {formatSignedPercent(listing.price_change_percent)}
+              {formatPersianPercent(listing.price_change_percent, {
+                signed: true,
+              })}
               {listing.previous_price !== null &&
               listing.previous_observed_at !== null ? (
                 <span className="ms-2 text-[11px] font-normal text-muted-foreground">

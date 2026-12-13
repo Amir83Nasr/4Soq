@@ -5,7 +5,7 @@ import { ChevronLeft } from "lucide-react"
 
 import { Price } from "@workspace/ui/persian/price"
 import { PersianNumber } from "@workspace/ui/persian/persian-number"
-import { formatPersianNumber } from "@workspace/ui/lib/number"
+import { formatPersianPercent } from "@workspace/ui/lib/number"
 import { cn } from "@workspace/ui/lib/utils"
 import { Button } from "@workspace/ui/primitives/button"
 import { EmptyState } from "@workspace/ui/feedback/state"
@@ -152,7 +152,7 @@ function ProductMobileCard({
                 pct > 0 ? "text-destructive" : "text-success"
               )}
             >
-              {formatDiffCompact(pct)} {pct > 0 ? "گران‌تر" : "ارزان‌تر"}
+              {formatPersianPercent(pct)} {pct > 0 ? "گران‌تر" : "ارزان‌تر"}
             </span>
           ) : !exact && competitor?.price_change_percent != null ? (
             <span
@@ -165,20 +165,14 @@ function ProductMobileCard({
                     : "text-muted-foreground"
               )}
             >
-              تغییر روزانه {formatDiffCompact(competitor.price_change_percent)}
+              تغییر روزانه{" "}
+              {formatPersianPercent(competitor.price_change_percent)}
             </span>
           ) : null}
         </span>
       </span>
     </button>
   )
-}
-
-function formatDiffCompact(diff: number): string {
-  const rounded = Math.round(diff * 10) / 10
-  const clean = Object.is(rounded, -0) ? 0 : rounded
-  const absStr = Math.abs(clean).toFixed(1).replace(/\.0$/, "")
-  return `${formatPersianNumber(absStr)}٪`
 }
 
 type CardEntry = { key: number; item: ProductOut }
