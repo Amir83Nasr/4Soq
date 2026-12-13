@@ -329,6 +329,11 @@ created until both succeed. `make prod-provision` and `make prod-migrate` run th
 manually as one-offs, and `make prod-bootstrap-owner` runs the explicit owner CLI. All of them need
 real Production secrets; owner bootstrap remains a separate explicit step.
 
+`deploy.sh` serializes every deployment with an exclusive lock, so the auto-deploy timer and a
+manual `make prod-deploy` cannot overlap. `CHARSOOQ_SESSION_COOKIE_SECURE` must match
+`CHARSOOQ_PUBLIC_SCHEME` (false for the current HTTP-only host, true once HTTPS is enabled), and
+the script refuses a mismatch before changing anything.
+
 ### Images and releases
 
 Production runs **published images**, not a local build. `CHAHARSOQ_API_IMAGE` and

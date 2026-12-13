@@ -238,7 +238,10 @@ async function fetchCurrent(): Promise<void> {
     emit({ status: state.page ? "refreshing" : "loading", error: null })
     try {
       const data = await api.products(paramsFromView(view))
-      if (seq !== requestSeq) return
+      // Sequence and view must both still match: a cached view can be applied
+      // synchronously (bumping requestSeq), and a view change may land while
+      // the response is in flight. Either way this response is stale.
+      if (seq !== requestSeq || keyFor(state.view) !== key) return
       // A sync can shrink the catalog; an emptied page falls back to the last.
       if (data.page > 1 && data.items.length === 0) {
         const lastPage = Math.max(
@@ -255,7 +258,7 @@ async function fetchCurrent(): Promise<void> {
       dirty = false
       emit({ page: data, status: "idle", error: null })
     } catch (err: unknown) {
-      if (seq !== requestSeq) return
+      if (seq !== requestSeq || keyFor(state.view) !== key) return
       if (err instanceof ApiRequestError && err.status === 401) {
         leaveToLogin()
         return
@@ -351,6 +354,10 @@ export function setProductsView(patch: Partial<ProductsView>): void {
 
   const cached = pageCache.get(nextKey)
   if (cached) {
+    // Invalidate any request still in flight for the previous view: it must
+    // not overwrite the cached rows we are about to render.
+    requestSeq += 1
+    inflight = null
     loadedKey = nextKey
     dirty = false
     emit({ view: next, page: cached, status: "idle", error: null })
@@ -407,6 +414,8 @@ export function resetProductsView(): void {
   }
   const cached = pageCache.get(nextKey)
   if (cached) {
+    requestSeq += 1
+    inflight = null
     loadedKey = nextKey
     dirty = false
     emit({ view: next, page: cached, status: "idle", error: null })

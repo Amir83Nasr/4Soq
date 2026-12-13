@@ -79,14 +79,17 @@ USER api
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready')"
-# Multi-worker uvicorn behind the compose network: --proxy-headers trusts client
-# identity headers only from the peer named by FORWARDED_ALLOW_IPS (uvicorn's own
-# default is 127.0.0.1,::1, i.e. no container peer). Production sets it to the
-# web container's fixed address; a wildcard is never allowed, because the login
-# rate limiter keys on the client address. --no-server-header hides the version
-# banner. Workers are capped at 2 — the sync lock is DB-backed so workers never
-# double-run, and memory stays small on a single host.
-CMD ["uvicorn", "app.main:app", "--app-dir", "apps/api", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--proxy-headers", "--no-server-header"]
+# Single-worker uvicorn behind the compose network. The login rate limit is
+# in-process unless REDIS_URL is set, and the optional redis extra is not
+# installed in this image, so a second worker would silently double the login
+# budget (see app/core/rate_limit.py and ADR 008). Raise --workers only together
+# with Redis and the optional dependency.
+# --proxy-headers trusts client identity headers only from the peer named by
+# FORWARDED_ALLOW_IPS (uvicorn's own default is 127.0.0.1,::1, i.e. no container
+# peer). Production sets it to the web container's fixed address; a wildcard is
+# never allowed, because the login rate limiter keys on the client address.
+# --no-server-header hides the version banner.
+CMD ["uvicorn", "app.main:app", "--app-dir", "apps/api", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--proxy-headers", "--no-server-header"]
 
 # Local development image: same runtime (including the PostgreSQL client used
 # by backups), but uvicorn watches the source bind-mounted by compose.local.yml.

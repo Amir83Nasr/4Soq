@@ -53,7 +53,7 @@ def _release_json(
     )
 
 
-def _fixture(tmp_path: Path) -> dict[str, str]:
+def _fixture(tmp_path: Path, *, scheme: str = "http") -> dict[str, str]:
     compose = tmp_path / "compose.production.yml"
     compose.write_text("services: {}\n", encoding="utf-8")
     env_file = tmp_path / "production.env"
@@ -64,7 +64,7 @@ def _fixture(tmp_path: Path) -> dict[str, str]:
                 "CHARSOOQ_SITE_HOST=charsooq.example.test",
                 "CHARSOOQ_EDGE_SUBNET=192.0.2.0/28",
                 "CHARSOOQ_WEB_EDGE_IP=192.0.2.11",
-                "CHARSOOQ_PUBLIC_SCHEME=http",
+                f"CHARSOOQ_PUBLIC_SCHEME={scheme}",
                 "CHAHARSOQ_API_REPO=ghcr.io/example/chaharsooq-api",
                 "CHAHARSOQ_WEB_REPO=ghcr.io/example/chaharsooq-web",
                 "CHARSOOQ_GITHUB_REPO=Amir83Nasr/ChaharSooq",
@@ -84,6 +84,7 @@ def _fixture(tmp_path: Path) -> dict[str, str]:
             "CHARSOOQ_COMPOSE_FILE": str(compose),
             "CHARSOOQ_ENV_FILE": str(env_file),
             "CHARSOOQ_SECRETS_DIR": str(secret_dir),
+            "CHARSOOQ_DEPLOY_LOCK_FILE": str(tmp_path / "deploy.lock"),
             "GITHUB_TOKEN": "",
             "NO_COLOR": "1",
             "PATH": "",  # no docker/curl available unless a test installs fakes
@@ -121,6 +122,7 @@ def _fake_bin(
     db_image: str = "postgres:19.0-trixie",
     api_state: str = "healthy",
     local_images: tuple[str, ...] = (),
+    lock_held: bool = False,
 ) -> tuple[Path, Path]:
     """Install fake docker/curl. The docker fake answers digest lookups, OCI
     label reads, container state, the cluster-version guard, and the migration
@@ -250,6 +252,11 @@ def _fake_bin(
     sleep = bin_dir / "sleep"
     sleep.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     sleep.chmod(0o755)
+    # The deploy lock is exercised by its own test; the default fake always
+    # acquires it so the rest of the flow can run offline.
+    flock = bin_dir / "flock"
+    flock.write_text("#!/bin/sh\nexit 0\n" if not lock_held else "#!/bin/sh\nexit 1\n")
+    flock.chmod(0o755)
     docker.chmod(0o755)
     curl.chmod(0o755)
     env["PATH"] = f"{bin_dir}:{os.environ.get('PATH', '')}"
@@ -313,6 +320,58 @@ def test_fail_closed_when_a_tag_cannot_be_resolved_to_a_digest(tmp_path: Path) -
 
     assert result.returncode != 0
     assert "cannot resolve a digest" in result.stderr
+
+
+def test_a_concurrent_deploy_is_refused_by_the_lock(tmp_path: Path) -> None:
+    env = _fixture(tmp_path)
+    _fake_bin(tmp_path, env, lock_held=True)
+
+    result = _run([], env)
+
+    assert result.returncode != 0
+    assert "another deployment is already running" in result.stderr
+
+
+def test_an_unwritable_deploy_lock_fails_closed(tmp_path: Path) -> None:
+    """Silently using a second lock path would defeat the single-deploy guarantee."""
+    env = _fixture(tmp_path)
+    env["CHARSOOQ_DEPLOY_LOCK_FILE"] = "/proc/charsooq/deploy.lock"
+    _fake_bin(tmp_path, env)
+
+    result = _run([], env)
+
+    assert result.returncode != 0
+    assert "cannot open the deploy lock" in result.stderr
+
+
+def test_https_requires_a_secure_session_cookie(tmp_path: Path) -> None:
+    env = _fixture(tmp_path, scheme="https")
+    env["CHARSOOQ_SESSION_COOKIE_SECURE"] = "false"
+
+    result = _run([], env)
+
+    assert result.returncode != 0
+    assert "SESSION_COOKIE_SECURE must be true" in result.stderr
+
+
+def test_http_refuses_a_secure_session_cookie(tmp_path: Path) -> None:
+    env = _fixture(tmp_path)
+    env["CHARSOOQ_SESSION_COOKIE_SECURE"] = "true"
+
+    result = _run([], env)
+
+    assert result.returncode != 0
+    assert "SESSION_COOKIE_SECURE must be false" in result.stderr
+
+
+def test_https_with_a_secure_cookie_proceeds(tmp_path: Path) -> None:
+    env = _fixture(tmp_path, scheme="https")
+    env["CHARSOOQ_SESSION_COOKIE_SECURE"] = "true"
+    _fake_bin(tmp_path, env)
+
+    result = _run([], env)
+
+    assert result.returncode == 0, result.stderr
 
 
 def test_cluster_major_mismatch_stops_the_deploy_before_any_change(tmp_path: Path) -> None:

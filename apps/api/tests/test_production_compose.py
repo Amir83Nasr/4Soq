@@ -68,6 +68,21 @@ def test_production_services_define_the_base_and_one_deployable_pair() -> None:
         assert "profiles" not in services[name]
 
 
+def test_api_waits_for_the_database_and_the_one_shot_steps() -> None:
+    """A plain `docker compose up` (or host reboot) must keep the documented order."""
+    assert _depends_on(_services()["api"]) == {
+        "db": "service_healthy",
+        "provision": "service_completed_successfully",
+        "migrate": "service_completed_successfully",
+    }
+
+
+def test_api_session_cookie_secure_is_driven_by_the_public_scheme() -> None:
+    environment = _services()["api"]["environment"]
+
+    assert environment["SESSION_COOKIE_SECURE"] == "${CHARSOOQ_SESSION_COOKIE_SECURE:-false}"
+
+
 def test_api_receives_only_the_application_credential() -> None:
     api = _services()["api"]
 

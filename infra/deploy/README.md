@@ -91,6 +91,12 @@ the credential they need, and must complete before the API starts. Network and
 image values have no defaults, so a partial configuration fails closed instead of
 publishing a guessed address.
 
+`deploy.sh` holds an exclusive lock (`CHARSOOQ_DEPLOY_LOCK_FILE`, default
+`/run/charsooq-deploy.lock`) for the whole run, so the five-minute auto-deploy
+timer and a manual `make prod-deploy` can never pull, migrate, and recreate the
+single slot at the same time. `CHARSOOQ_SESSION_COOKIE_SECURE` must match
+`CHARSOOQ_PUBLIC_SCHEME`; the script refuses a mismatch before changing anything.
+
 ### Build fallback
 
 `compose.production.build.yml` is a separate overlay used only by

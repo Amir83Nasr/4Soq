@@ -150,6 +150,24 @@ def test_login_rate_limited_after_repeated_failures(client: TestClient) -> None:
     assert limited.json()["error"]["code"] == "rate_limited"
 
 
+def test_login_rate_limited_by_ip_across_usernames(client: TestClient) -> None:
+    """Rotating the username must not reset the per-address login budget."""
+    for index in range(10):
+        r = client.post(
+            "/api/v1/auth/login",
+            json={"username": f"unknown-{index}", "password": "wrong-password"},
+        )
+        assert r.status_code == 401
+
+    limited = client.post(
+        "/api/v1/auth/login",
+        json={"username": "yet-another-name", "password": "wrong-password"},
+    )
+
+    assert limited.status_code == 429
+    assert limited.json()["error"]["code"] == "rate_limited"
+
+
 def _production_mode_env(**overrides: str) -> dict[str, str]:
     """Production app behavior (Staging identity) with sqlite for hermetic tests."""
     env = {

@@ -20,7 +20,7 @@ from app.api import router
 from app.api.dependencies import get_db_readonly
 from app.api.openapi import API_DESCRIPTION, TAGS_METADATA
 from app.core.config import get_settings
-from app.core.rate_limit import login_rate_key, rate_limited
+from app.core.rate_limit import login_ip_key, login_rate_key, rate_limited
 
 log = logging.getLogger("charsooq")
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
@@ -173,7 +173,12 @@ def create_app() -> FastAPI:
                         username = data["username"]
             except (ValueError, UnicodeDecodeError):
                 username = None
-            if rate_limited(login_rate_key(ip, username)):
+            # Two buckets, both incremented so each counts every attempt:
+            # the address (mass username rotation) and the address+username
+            # pair (account-level throttling without a global lockout).
+            ip_limited = rate_limited(login_ip_key(ip))
+            pair_limited = rate_limited(login_rate_key(ip, username))
+            if ip_limited or pair_limited:
                 return JSONResponse(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     content={

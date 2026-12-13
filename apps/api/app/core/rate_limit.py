@@ -96,6 +96,20 @@ def rate_limited(key: str) -> bool:
 
 
 def login_rate_key(ip: str, username: str | None = None) -> str:
-    """Combine IP with the attempted username so one user cannot lock all."""
+    """Pair bucket: IP plus the attempted username.
+
+    A username-only bucket would let one attacker lock a legitimate account
+    out from any address, so the pair stays the account-level guard.
+    """
     name = (username or "").strip().lower()
     return f"{ip}:{name}" if name else ip
+
+
+def login_ip_key(ip: str) -> str:
+    """IP bucket: caps mass attempts that rotate usernames from one address.
+
+    This is deliberately separate from the pair bucket: it never locks an
+    account out for other clients, because it only throttles the offending
+    address. The two buckets together implement "10/min per IP and username".
+    """
+    return f"ip:{ip}"

@@ -41,8 +41,10 @@ x-api-env: &api-env
 
 x-api-runtime-env: &api-runtime-env
   <<: *api-env
-  # Temporary for the current HTTP-only internal deployment; set "true" with HTTPS.
-  SESSION_COOKIE_SECURE: "false"
+  # Must match CHARSOOQ_PUBLIC_SCHEME: the current HTTP-only deployment sets
+  # false (a Secure cookie would never be sent over HTTP); turning on HTTPS
+  # requires true. deploy.sh refuses a mismatch before changing anything.
+  SESSION_COOKIE_SECURE: ${CHARSOOQ_SESSION_COOKIE_SECURE:-false}
 
 # Docker's json-file driver is unbounded by default; an unrotated stream can fill
 # the host disk and take PostgreSQL with it.
@@ -241,6 +243,16 @@ services:
   # The single deployable pair; Caddy publishes `web`, which reaches `api`.
   api:
     <<: *api-service
+    # The API must never start before the schema is provisioned and migrated
+    # (AGENTS.md section 3). deploy.sh already runs these one-shots, but a plain
+    # `docker compose up` or a host reboot must keep the same ordering.
+    depends_on:
+      db:
+        condition: service_healthy
+      provision:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
     environment:
       <<: *api-runtime-env
       # --proxy-headers trusts forwarded headers only from web's fixed address.

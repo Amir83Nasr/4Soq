@@ -78,6 +78,23 @@ case "${CHARSOOQ_PUBLIC_SCHEME}" in
 esac
 export CHARSOOQ_PUBLIC_SCHEME CHARSOOQ_PUBLIC_PORT
 
+# The session cookie's Secure attribute must match the public scheme: a Secure
+# cookie is never sent over plain HTTP, and an HTTP-only attribute over HTTPS
+# would expose the session. The API defaults to Secure in production, so compose
+# receives this explicit value (see compose.production.yml).
+session_cookie_secure="${CHARSOOQ_SESSION_COOKIE_SECURE:-false}"
+case "$session_cookie_secure" in
+  true | false) ;;
+  *) fail "CHARSOOQ_SESSION_COOKIE_SECURE must be 'true' or 'false'" ;;
+esac
+if [ "$CHARSOOQ_PUBLIC_SCHEME" = "https" ] && [ "$session_cookie_secure" != "true" ]; then
+  fail "CHARSOOQ_SESSION_COOKIE_SECURE must be true when CHARSOOQ_PUBLIC_SCHEME=https"
+fi
+if [ "$CHARSOOQ_PUBLIC_SCHEME" = "http" ] && [ "$session_cookie_secure" = "true" ]; then
+  fail "CHARSOOQ_SESSION_COOKIE_SECURE must be false when CHARSOOQ_PUBLIC_SCHEME=http (a Secure cookie is not sent over HTTP)"
+fi
+export CHARSOOQ_SESSION_COOKIE_SECURE="$session_cookie_secure"
+
 # Secret files stay root/UID-owned and are mounted by the Docker daemon. The
 # deploy account never reads them; only the directory's presence is checked.
 secret_dir="${CHARSOOQ_SECRETS_DIR:-/etc/charsooq/secrets}"
@@ -87,6 +104,17 @@ command -v docker >/dev/null 2>&1 || fail "docker is required"
 command -v curl >/dev/null 2>&1 || fail "curl is required for the GitHub API and health probes"
 command -v jq >/dev/null 2>&1 || fail "jq is required to read the release and image labels"
 note "host configuration, secret directory and command dependencies are valid"
+
+# Serialize the whole deploy. The five-minute auto-deploy timer and a manual
+# `make prod-deploy` must never pull, migrate, and recreate the single slot at
+# the same time. The lock lives here (not only in release_watch.sh) so both
+# paths share it; the watch keeps its own lock for timer overlap.
+LOCK_FILE="${CHARSOOQ_DEPLOY_LOCK_FILE:-/run/charsooq-deploy.lock}"
+command -v flock >/dev/null 2>&1 || fail "flock is required to serialize deploys"
+mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
+{ exec 9>"$LOCK_FILE"; } 2>/dev/null ||
+  fail "cannot open the deploy lock at $LOCK_FILE; run the deploy as root, or set CHARSOOQ_DEPLOY_LOCK_FILE to one path shared by the operator and the auto-deploy timer"
+flock -n 9 || fail "another deployment is already running (lock: $LOCK_FILE)"
 
 COMPOSE=(docker compose -f "$COMPOSE_FILE")
 
