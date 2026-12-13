@@ -96,13 +96,64 @@ fi
 export CHARSOOQ_SESSION_COOKIE_SECURE="$session_cookie_secure"
 
 # Secret files stay root/UID-owned and are mounted by the Docker daemon. The
-# deploy account never reads them; only the directory's presence is checked.
+# deploy account never reads their contents, but their mode is the actual
+# security boundary: a world-readable database_url defeats the whole design.
 secret_dir="${CHARSOOQ_SECRETS_DIR:-/etc/charsooq/secrets}"
 [ -d "$secret_dir" ] || fail "secret directory not found: $secret_dir"
+
+verify_secret_modes() {
+  local name file mode
+  for name in postgres_password database_url migration_database_url \
+    session_secret owner_password parsina_password; do
+    file="$secret_dir/$name"
+    [ -e "$file" ] || fail "secret file missing: $file"
+    # GNU stat first (Linux host), BSD stat for macOS development.
+    mode="$(stat -c '%a' "$file" 2>/dev/null || stat -f '%Lp' "$file" 2>/dev/null || true)"
+    [ -n "$mode" ] || fail "cannot read the mode of $file"
+    case "$mode" in
+      400 | 440) ;;
+      *)
+        fail "secret file $file has mode $mode; expected 0400 (or 0440 for the PostgreSQL password) — group/world access is not allowed"
+        ;;
+    esac
+  done
+  note "secret files are owner-only (0400/0440)"
+}
+
+# A pending schema change runs only after a verified archive exists. The API
+# image owns the dump tools, the database credential, and the backups volume, so
+# the one-shot CLI is the only path that can produce a real backup here.
+take_pre_migration_backup() {
+  if [ "${CHARSOOQ_ALLOW_UNBACKED_MIGRATION:-0}" = "1" ]; then
+    note "skipping the pre-migration backup (CHARSOOQ_ALLOW_UNBACKED_MIGRATION=1)"
+    return 0
+  fi
+  local backup_id plan completed attempt
+  note "taking a pre-migration backup through the API image"
+  backup_id="$("${COMPOSE[@]}" run --rm --no-deps api \
+    python apps/api/scripts/backup_cli.py queue-backup 2>/dev/null)" ||
+    fail "cannot queue a pre-migration backup; fix the backup setup, or set CHARSOOQ_ALLOW_UNBACKED_MIGRATION=1 to migrate without one"
+  backup_id="$(printf '%s' "$backup_id" | tr -d '[:space:]')"
+  [ -n "$backup_id" ] || fail "the backup CLI did not return a backup id"
+  for attempt in 1 2 3; do
+    "${COMPOSE[@]}" run --rm --no-deps api \
+      python apps/api/scripts/backup_cli.py run-once >/dev/null 2>&1 || true
+    plan="$("${COMPOSE[@]}" run --rm --no-deps api \
+      python apps/api/scripts/backup_cli.py plan --json 2>/dev/null)" || plan=""
+    completed="$(printf '%s' "$plan" | jq -r '.last_completed.id // empty' 2>/dev/null)"
+    if [ "$completed" = "$backup_id" ]; then
+      note "pre-migration backup $backup_id completed"
+      return 0
+    fi
+    sleep 2
+  done
+  fail "pre-migration backup $backup_id did not complete; run make prod-backup, then retry (or set CHARSOOQ_ALLOW_UNBACKED_MIGRATION=1)"
+}
 
 command -v docker >/dev/null 2>&1 || fail "docker is required"
 command -v curl >/dev/null 2>&1 || fail "curl is required for the GitHub API and health probes"
 command -v jq >/dev/null 2>&1 || fail "jq is required to read the release and image labels"
+verify_secret_modes
 note "host configuration, secret directory and command dependencies are valid"
 
 # Serialize the whole deploy. The five-minute auto-deploy timer and a manual
@@ -388,11 +439,13 @@ case "$migration_output" in
     # still applies all pending migrations under the advisory lock, so use it
     # directly instead of refusing to roll back.
     note "image has no --check support; running the migration runner directly"
+    take_pre_migration_backup
     "${COMPOSE[@]}" run --rm migrate
     migration_state="checked by runner"
     ;;
   *"migrate: migrations pending"*)
     note "applying pending migrations before the API starts"
+    take_pre_migration_backup
     "${COMPOSE[@]}" run --rm migrate
     migration_state="applied"
     ;;
@@ -556,6 +609,9 @@ printf '[deploy]   %-11s %s\n' "Services" "$service_report"
 printf '[deploy]   %-11s %s\n' "Probes" "$probe_report"
 printf '[deploy]   %-11s %s\n' "Duration" "${elapsed}s"
 printf '[deploy]   %-11s %s\n' "Rollback" "./infra/deploy/scripts/deploy.sh $rollback_to"
+if [ "$rollback_to" != "<previous-version>" ]; then
+  printf '[deploy]   %-11s %s\n' "Hold" "make prod-watch-hold  (stops the timer from re-deploying the newer release)"
+fi
 printf '\n[deploy] All services are up and every health probe passed on %s.\n' "$CHARSOOQ_SITE_HOST"
 # A code-only rollback is not enough after a major-version cutover: the 19
 # cluster cannot be served by the old image (ADR 028, rollback section).

@@ -97,6 +97,14 @@ timer and a manual `make prod-deploy` can never pull, migrate, and recreate the
 single slot at the same time. `CHARSOOQ_SESSION_COOKIE_SECURE` must match
 `CHARSOOQ_PUBLIC_SCHEME`; the script refuses a mismatch before changing anything.
 
+Secret files must be `0400` (or `0440` for `postgres_password`); a broader mode
+fails the deploy. When `migrate --check` reports pending revisions, `deploy.sh`
+queues and verifies an archive through `backup_cli.py` before running the
+migration, and refuses to continue if it cannot complete
+(`CHARSOOQ_ALLOW_UNBACKED_MIGRATION=1` is the documented emergency override).
+After a deliberate rollback, run `make prod-watch-hold` before the next timer
+tick; `make prod-watch-resume` re-enables automatic deploys.
+
 ### Build fallback
 
 `compose.production.build.yml` is a separate overlay used only by

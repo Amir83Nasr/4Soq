@@ -16,7 +16,7 @@ from app.models import (
     Setting,
     SuggestedPriceFormula,
 )
-from scripts.sync_dev_to_prod import _safe_url, sync
+from scripts.sync_dev_to_prod import sync
 
 
 def _database(path: Path) -> str:
@@ -205,12 +205,3 @@ def test_mirror_deactivates_stale_synced_products_only(tmp_path: Path) -> None:
 
     # Mirrors are idempotent: nothing left to deactivate.
     assert sync(dev_url, prod_url, mirror=True)["products_deactivated"] == 0
-
-
-def test_confirmation_url_hides_password() -> None:
-    rendered = _safe_url(
-        "postgresql+psycopg://user:super-secret@db.example.com/neondb?sslmode=require"
-    )
-    assert "super-secret" not in rendered
-    assert "user" in rendered
-    assert "db.example.com" in rendered

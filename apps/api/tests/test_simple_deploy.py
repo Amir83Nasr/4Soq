@@ -76,7 +76,11 @@ def _fixture(tmp_path: Path, *, scheme: str = "http") -> dict[str, str]:
     secret_dir = tmp_path / "secrets"
     secret_dir.mkdir(exist_ok=True)
     for name in SECRET_NAMES:
-        (secret_dir / name).write_text("placeholder", encoding="utf-8")
+        secret = secret_dir / name
+        if secret.exists():
+            secret.chmod(0o600)
+        secret.write_text("placeholder", encoding="utf-8")
+        secret.chmod(0o400)
 
     env = os.environ.copy()
     env.update(
@@ -123,6 +127,8 @@ def _fake_bin(
     api_state: str = "healthy",
     local_images: tuple[str, ...] = (),
     lock_held: bool = False,
+    backup_fails: bool = False,
+    backup_plan_id: str = "4242",
 ) -> tuple[Path, Path]:
     """Install fake docker/curl. The docker fake answers digest lookups, OCI
     label reads, container state, the cluster-version guard, and the migration
@@ -174,6 +180,21 @@ def _fake_bin(
         check_branch = '    printf "%s\\n" "migrate: check failed" >&2; exit 1'
     else:
         check_branch = f'    printf "%s\\n" "{check_message}"'
+    backup_lines = (
+        ['  *"backup_cli.py queue-backup"*)', "    exit 1", "    ;;"]
+        if backup_fails
+        else [
+            '  *"backup_cli.py queue-backup"*)',
+            '    printf "%s\\n" "4242"',
+            "    ;;",
+            '  *"backup_cli.py run-once"*)',
+            "    exit 0",
+            "    ;;",
+            '  *"backup_cli.py plan --json"*)',
+            f"    printf '%s\\n' '{{\"last_completed\": {{\"id\": {backup_plan_id}}}}}'",
+            "    ;;",
+        ]
+    )
     docker = bin_dir / "docker"
     docker.write_text(
         "\n".join(
@@ -225,6 +246,7 @@ def _fake_bin(
                 '      *) printf "%s\\n" fake-service-id ;;',
                 "    esac",
                 "    ;;",
+                *backup_lines,
                 "esac",
                 "exit 0",
             ]
@@ -308,8 +330,14 @@ def test_fail_closed_when_the_secret_directory_is_missing(tmp_path: Path) -> Non
 
 def test_the_script_never_reads_or_prints_a_secret() -> None:
     code = _code()
-    for name in SECRET_NAMES:
-        assert name not in code
+    # The names may appear for the mode check, but no line that touches a
+    # secret path may open or echo its contents.
+    assert "verify_secret_modes" in code
+    for line in code.splitlines():
+        if "$secret_dir" not in line and "$file" not in line:
+            continue
+        for command in ("cat ", "sed ", "awk ", "head ", "tail ", "base64 ", "echo ", "printf "):
+            assert command not in line, line
 
 
 def test_fail_closed_when_a_tag_cannot_be_resolved_to_a_digest(tmp_path: Path) -> None:
@@ -342,6 +370,80 @@ def test_an_unwritable_deploy_lock_fails_closed(tmp_path: Path) -> None:
 
     assert result.returncode != 0
     assert "cannot open the deploy lock" in result.stderr
+
+
+def test_secret_files_must_be_owner_only(tmp_path: Path) -> None:
+    env = _fixture(tmp_path)
+    _fake_bin(tmp_path, env)
+    (Path(env["CHARSOOQ_SECRETS_DIR"]) / "database_url").chmod(0o644)
+
+    result = _run([], env)
+
+    assert result.returncode != 0
+    assert "has mode 644" in result.stderr
+
+
+def test_a_missing_secret_file_fails_before_any_change(tmp_path: Path) -> None:
+    env = _fixture(tmp_path)
+    _fake_bin(tmp_path, env)
+    (Path(env["CHARSOOQ_SECRETS_DIR"]) / "owner_password").unlink()
+
+    result = _run([], env)
+
+    assert result.returncode != 0
+    assert "secret file missing" in result.stderr
+
+
+def test_pending_migrations_take_a_backup_before_migrating(tmp_path: Path) -> None:
+    env = _fixture(tmp_path)
+    docker_log, _ = _fake_bin(tmp_path, env, migration_pending=True)
+
+    result = _run([], env)
+
+    assert result.returncode == 0, result.stderr + result.stdout
+    lines = docker_log.read_text().splitlines()
+    backup_at = next(i for i, line in enumerate(lines) if "backup_cli.py queue-backup" in line)
+    migrate_at = next(i for i, line in enumerate(lines) if line.endswith("run --rm migrate"))
+    assert backup_at < migrate_at
+    assert "pre-migration backup 4242 completed" in result.stdout
+
+
+def test_pending_migrations_stop_when_the_backup_cannot_be_queued(tmp_path: Path) -> None:
+    env = _fixture(tmp_path)
+    docker_log, _ = _fake_bin(tmp_path, env, migration_pending=True, backup_fails=True)
+
+    result = _run([], env)
+
+    assert result.returncode != 0
+    assert "cannot queue a pre-migration backup" in result.stderr
+    assert not any(
+        line.endswith("run --rm migrate") for line in docker_log.read_text().splitlines()
+    )
+
+
+def test_pending_migrations_stop_when_the_backup_never_completes(tmp_path: Path) -> None:
+    env = _fixture(tmp_path)
+    docker_log, _ = _fake_bin(tmp_path, env, migration_pending=True, backup_plan_id="9999")
+
+    result = _run([], env)
+
+    assert result.returncode != 0
+    assert "did not complete" in result.stderr
+    assert not any(
+        line.endswith("run --rm migrate") for line in docker_log.read_text().splitlines()
+    )
+
+
+def test_unbacked_migration_override_skips_the_backup(tmp_path: Path) -> None:
+    env = _fixture(tmp_path)
+    env["CHARSOOQ_ALLOW_UNBACKED_MIGRATION"] = "1"
+    docker_log, _ = _fake_bin(tmp_path, env, migration_pending=True, backup_fails=True)
+
+    result = _run([], env)
+
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert "skipping the pre-migration backup" in result.stdout
+    assert not any("backup_cli.py" in line for line in docker_log.read_text().splitlines())
 
 
 def test_https_requires_a_secure_session_cookie(tmp_path: Path) -> None:
@@ -619,6 +721,7 @@ def test_up_to_date_database_skips_the_migration_run(tmp_path: Path) -> None:
     lines = docker_log.read_text().splitlines()
     assert sum("migrate.py --check" in line for line in lines) == 1
     assert not any(line.endswith("run --rm migrate") for line in lines)
+    assert not any("backup_cli.py" in line for line in lines)
     assert "(skip) database already at head" in result.stdout
     assert "Database    already at head" in result.stdout
 

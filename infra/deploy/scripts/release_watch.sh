@@ -14,6 +14,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 ENV_FILE="${CHARSOOQ_ENV_FILE:-/etc/charsooq/production.env}"
 STATE_FILE="${CHARSOOQ_WATCH_STATE_FILE:-/var/lib/charsooq/last-deployed-release}"
 LOCK_FILE="${CHARSOOQ_WATCH_LOCK_FILE:-/run/charsooq-release-watch.lock}"
+HOLD_FILE="${CHARSOOQ_WATCH_HOLD_FILE:-/var/lib/charsooq/deploy-hold}"
 REPO="${CHARSOOQ_RELEASE_REPO:-Amir83Nasr/ChaharSooq}"
 DEPLOY_SCRIPT="${CHARSOOQ_WATCH_DEPLOY_SCRIPT:-$repo_root/infra/deploy/scripts/deploy.sh}"
 
@@ -80,7 +81,25 @@ if [ "$release_tag" = "$last_tag" ]; then
   log "release $release_tag is already deployed; nothing to do"
   exit 0
 fi
+
+# A deliberate rollback (or an incident) can pause the timer without
+# uninstalling it. The hold file is created by `make prod-watch-hold`.
+if [ -f "$HOLD_FILE" ]; then
+  log "deploy hold is set ($HOLD_FILE); skipping this tick"
+  exit 0
+fi
 log "new release $release_tag found (last deployed: ${last_tag:-none})"
+
+# The host runs deploy.sh and compose.production.yml from this checkout. A
+# release can change either while the images alone cannot carry those files.
+# Warn (do not fail) when the local tag already exists and HEAD is elsewhere.
+if command -v git >/dev/null 2>&1; then
+  release_commit="$(git -C "$repo_root" rev-parse --verify --quiet "${release_tag}^{commit}" 2>/dev/null || true)"
+  head_commit="$(git -C "$repo_root" rev-parse --verify --quiet HEAD 2>/dev/null || true)"
+  if [ -n "$release_commit" ] && [ -n "$head_commit" ] && [ "$release_commit" != "$head_commit" ]; then
+    log "WARNING: host checkout is at $head_commit but release $release_tag is $release_commit; compose and infra files may be stale"
+  fi
+fi
 
 # The body of a verified release carries the two digest-pinned images. Pass
 # them explicitly so deploy.sh never needs discovery variables or values in

@@ -53,7 +53,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sqlalchemy import and_, create_engine, select, update
-from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app.core.deployment import STAGING, enforce_deployment_env
@@ -79,14 +79,6 @@ def _sqlalchemy_url(url: str) -> str:
     if url.startswith("postgres://"):
         return "postgresql+psycopg://" + url.removeprefix("postgres://")
     return url
-
-
-def _safe_url(url: str) -> str:
-    """Render a database URL for terminal output with its password masked."""
-    try:
-        return make_url(_sqlalchemy_url(url)).render_as_string(hide_password=True)
-    except Exception:  # noqa: BLE001 — an unparsable URL must not echo secrets either
-        return "<invalid database url>"
 
 
 def _engine(url: str) -> Engine:
@@ -406,10 +398,11 @@ def main() -> int:
         return 1
 
     if not args.yes:
-        # Never echo credentials: the destination URL usually contains a Neon
-        # password, and this confirmation runs in shared terminals/CI logs.
-        print(f"DEV : {_safe_url(args.dev_url)}")
-        print(f"DEST: {_safe_url(args.prod_url)}")
+        # Never echo the URL, host, or username: the destination usually
+        # contains a Neon password and this confirmation runs in shared
+        # terminals/CI logs (AGENTS.md section 3).
+        print("DEV : the configured development database (URL not printed)")
+        print("DEST: the configured destination database (URL not printed)")
         answer = input(
             "This will UPSERT dev data into the destination, copy missing "
             "competitor links and observations"

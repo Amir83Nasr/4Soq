@@ -12,6 +12,7 @@ SHELL := /bin/bash
 	local-up local-down \
 	prod-config prod-build prod-deploy prod-deploy-simulate prod-pull prod-image-revision \
 	prod-watch-install prod-watch-status prod-watch-stop \
+	prod-watch-hold prod-watch-resume prod-backup \
 	prod-provision prod-migrate prod-bootstrap-owner prod-up prod-ps prod-logs \
 	prod-down prod-caddy-validate tls-validate tls-activate tls-rollback \
 	lint typecheck test test-e2e openapi-check
@@ -51,6 +52,7 @@ CHARSOOQ_SECRETS_DIR ?= /etc/charsooq/secrets ## Host directory of production se
 CHARSOOQ_TLS_DIR ?= /etc/charsooq/tls ## Host directory of organization TLS material (never committed)
 PROD_ENV_FILE ?= /etc/charsooq/production.env
 PROD_REMOTE_DIR ?= /opt/charsooq ## Remote checkout directory used by SSH prod-deploy/prod-logs
+WATCH_HOLD_FILE ?= /var/lib/charsooq/deploy-hold ## Auto-deploy hold file created by prod-watch-hold
 # Doctor checks the local stack by default. On the Production host either the
 # host env file or an explicit identity selects the Production checks; pass
 # DOCTOR_ENV=development|production to override the detection.
@@ -114,10 +116,10 @@ dev-all: dev ## Alias for dev (Turbo starts both; stops both on exit)
 
 # ─── DATABASE: DEV ────────────────────────────────────────
 db-up: ## @user Start dev postgres (own container, port 5433)
-	$(COMPOSE)up -d postgres
+	$(COMPOSE) up -d postgres
 
 db-down: ## @user Remove the dev postgres container (data volume kept)
-	$(COMPOSE)down postgres
+	$(COMPOSE) down postgres
 
 db-wait: ## Wait up to 20s for dev postgres to accept connections (no DB needed otherwise)
 	@for i in $$(seq 1 20); do \
@@ -271,11 +273,13 @@ doctor: ## @user Check the local stack or the Production host (DOCTOR_ENV=develo
 			fi; \
 			if [ -f "$$env_file" ]; then \
 				set -a; . "$$env_file"; set +a; \
-				base="$${CHARSOOQ_PUBLIC_SCHEME:-http}://$${CHARSOOQ_PROXY_BIND_IP}"; \
+				base="$${CHARSOOQ_PUBLIC_SCHEME:-http}://$${CHARSOOQ_SITE_HOST}"; \
 				port="$${CHARSOOQ_PUBLIC_PORT:-80}"; \
+				ca=""; \
+				if [ "$${CHARSOOQ_PUBLIC_SCHEME:-http}" = "https" ] && [ -n "$${CHARSOOQ_CA_FILE:-}" ]; then ca="--cacert $$CHARSOOQ_CA_FILE"; fi; \
 				bad=""; \
 				for path in /api/v1/health /api/v1/ready /login; do \
-					curl -fsS --max-time 5 -o /dev/null "$$base:$$port$$path" 2>/dev/null || bad="$$bad $$path"; \
+					curl -fsS --max-time 5 $$ca -o /dev/null "$$base:$$port$$path" 2>/dev/null || bad="$$bad $$path"; \
 				done; \
 				if [ -z "$$bad" ]; then \
 					report probes ok '/api/v1/health, /api/v1/ready and /login respond'; \
@@ -359,17 +363,17 @@ doctor-prod: doctor ## @user Run doctor against the Production host (run on the 
 
 # ─── DOCKER ───────────────────────────────────────────────
 docker-build: ## Build local images once (source edits hot-reload afterwards)
-	$(COMPOSE)build
+	$(COMPOSE) build
 
 docker-up: ## Start hot-reloading local stack (one-shot migration auto-removed)
-	$(COMPOSE)run --rm migrate
-	$(COMPOSE)up -d --no-build
+	$(COMPOSE) run --rm migrate
+	$(COMPOSE) up -d --no-build
 
 docker-down: ## Stop Docker Compose services
-	$(COMPOSE)down
+	$(COMPOSE) down
 
 docker-logs: ## Follow Docker Compose logs
-	$(COMPOSE)logs -f
+	$(COMPOSE) logs -f
 
 # ─── LOCAL COMPOSE SHORTCUTS ──────────────────────────────
 # User-facing names for the compose.local.yml stack. Behavior stays in
@@ -523,10 +527,11 @@ prod-deploy: ## Deploy the newest GitHub Release on the server [VERSION=…] [SS
 # Install/start/stop the outbound-only release-polling agent on the host (ADR 033).
 # The timer calls deploy.sh; it never runs a CI workflow on the host.
 prod-watch-install: ## Install and enable the 5-minute auto-deploy timer on the server
-	@sed 's|/opt/charsooq|$(CURDIR)|g' infra/deploy/systemd/charsooq-release-watch.service > /tmp/charsooq-release-watch.service
-	@cp infra/deploy/systemd/charsooq-release-watch.timer /tmp/charsooq-release-watch.timer
-	sudo install -m 0644 /tmp/charsooq-release-watch.service /etc/systemd/system/
-	sudo install -m 0644 /tmp/charsooq-release-watch.timer /etc/systemd/system/
+	@set -eu; tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
+		sed 's|/opt/charsooq|$(CURDIR)|g' infra/deploy/systemd/charsooq-release-watch.service > "$$tmp/charsooq-release-watch.service"; \
+		cp infra/deploy/systemd/charsooq-release-watch.timer "$$tmp/charsooq-release-watch.timer"; \
+		sudo install -m 0644 "$$tmp/charsooq-release-watch.service" /etc/systemd/system/; \
+		sudo install -m 0644 "$$tmp/charsooq-release-watch.timer" /etc/systemd/system/
 	sudo systemctl daemon-reload
 	sudo systemctl enable --now charsooq-release-watch.timer
 	@echo "auto-deploy timer enabled from $(CURDIR); check: make prod-watch-status"
@@ -538,6 +543,15 @@ prod-watch-status: ## Show auto-deploy timer status and recent agent log
 prod-watch-stop: ## Disable the auto-deploy timer (keeps manual prod-deploy working)
 	sudo systemctl disable --now charsooq-release-watch.timer
 	@echo "auto-deploy timer disabled; manual make prod-deploy still works"
+
+prod-watch-hold: ## Pause auto-deploy without uninstalling it (use after a rollback)
+	@sudo mkdir -p "$$(dirname $(WATCH_HOLD_FILE))"
+	@sudo touch $(WATCH_HOLD_FILE)
+	@echo "auto-deploy paused ($(WATCH_HOLD_FILE)); run make prod-watch-resume to re-enable"
+
+prod-watch-resume: ## Resume auto-deploy after a deliberate rollback
+	@sudo rm -f $(WATCH_HOLD_FILE)
+	@echo "auto-deploy resumed"
 
 # Local preview of the deploy transcript. Step names mirror deploy.sh; every
 # value below is invented, and this recipe runs no deploy, Docker or SSH command.
@@ -599,6 +613,11 @@ prod-provision: ## Run idempotent database role provisioning once (needs real se
 
 prod-migrate: ## Run the production migration runner once (needs real secrets)
 	$(COMPOSE_PROD) run --rm migrate
+
+prod-backup: ## Take a verified backup now (required before manual migrations)
+	$(COMPOSE_PROD) run --rm --no-deps api python apps/api/scripts/backup_cli.py queue-backup
+	$(COMPOSE_PROD) run --rm --no-deps api python apps/api/scripts/backup_cli.py run-once
+	$(COMPOSE_PROD) run --rm --no-deps api python apps/api/scripts/backup_cli.py plan
 
 prod-bootstrap-owner: ## Run the explicit production owner bootstrap once (needs real secrets)
 	$(COMPOSE_PROD) run --rm api python apps/api/scripts/bootstrap_owner.py

@@ -131,3 +131,16 @@ def test_draft_and_prerelease_are_skipped(tmp_path: Path) -> None:
 
         assert result.returncode == 0, result.stderr + result.stdout
         assert not (path / "calls.log").exists()
+
+
+def test_hold_file_pauses_the_timer(tmp_path: Path) -> None:
+    env = _fixture(tmp_path, "v0.1.12")
+    hold = tmp_path / "deploy-hold"
+    hold.write_text("", encoding="utf-8")
+    env["CHARSOOQ_WATCH_HOLD_FILE"] = str(hold)
+
+    result = _run(env)
+
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert "deploy hold is set" in result.stdout
+    assert not (tmp_path / "calls.log").exists()
