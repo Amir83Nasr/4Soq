@@ -44,7 +44,7 @@ function toInput(value: number | null): string {
 
 function toPersianError(error: unknown): string {
   if (error instanceof ApiRequestError) return error.message
-  return "ذخیرهٔ محدوده انجام نشد. دوباره تلاش کنید."
+  return "ذخیره محدوده انجام نشد. دوباره تلاش کنید."
 }
 
 function PercentField({

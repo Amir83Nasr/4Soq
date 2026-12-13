@@ -234,6 +234,8 @@ This is an admin panel with password login.
   writes. The owner cannot be deleted and the last management account cannot be removed.
 - Rate-limit login to 10/min per IP and username. No auth tokens in `localStorage`/`sessionStorage`;
   never log passwords, session IDs, API keys, secrets, or Authorization headers.
+- With `SESSION_SAMESITE=none` (split frontend/API hosts, e.g. Staging), state-changing requests are
+  additionally restricted to the `CORS_ORIGINS` allowlist by an Origin check; keep that list exact.
 - Never commit secrets. Only per-app `.env.example` files (`apps/api/`, `apps/web/`) are tracked;
   `.dockerignore` excludes `.env*` from images. Keep secrets and `DATABASE_URL` per environment;
   never load Production data into non-production automatically. Dev-only defaults are fine;
@@ -289,7 +291,7 @@ before touching header blur, grid placement, sidebar duration, or global transit
   Toman, UTC datetimes, ISO dates); all formatting is UI-only.
 - Auth: one session per admin. A new login rotates the server-side session, invalidating older
   cookies. Missing or expired sessions return `401 unauthorized`.
-- Pagination: `page` starts at 1; `page_size=0` means show all (cap 2000), explicit sizes cap at 500.
+- Pagination: `page` starts at 1; `page_size=0` means show all (cap 3000), explicit sizes cap at 500.
   `GET /categories` and `GET /products/groups` send a weak `ETag` and
   `Cache-Control: private, max-age=60`.
 - Sync triggers return `202` immediately; counters and errors arrive through the matching

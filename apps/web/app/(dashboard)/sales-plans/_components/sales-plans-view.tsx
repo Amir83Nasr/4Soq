@@ -163,7 +163,7 @@ export function SalesPlansView({ canManage }: { canManage: boolean }) {
 
   return (
     <>
-      <Table>
+      <Table aria-rowcount={plans.length + 1}>
         <TableHeader>
           <TableRow>
             <TableHead>نام طرح</TableHead>
@@ -174,10 +174,12 @@ export function SalesPlansView({ canManage }: { canManage: boolean }) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {plans.map((plan) => (
+          {plans.map((plan, index) => (
             <TableRow
               key={plan.id}
               tabIndex={0}
+              aria-rowindex={index + 2}
+              aria-label={`مشاهده گزارش فروش ${plan.title}`}
               className="cursor-pointer"
               onClick={() =>
                 router.push(`/reports/sales?sale_type_id=${plan.id}`)

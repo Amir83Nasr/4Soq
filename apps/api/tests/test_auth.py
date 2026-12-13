@@ -283,3 +283,48 @@ def test_logout_uses_same_secure_policy_as_login(
         logout_parts = {part.strip() for part in _cookie_header(logout_response).lower().split(";")}
         assert "samesite=lax" in logout_parts
         assert "secure" not in logout_parts
+
+
+def test_cross_site_state_changes_are_blocked_when_samesite_is_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _auth_client(
+        monkeypatch,
+        **_production_mode_env(
+            SESSION_SAMESITE="none",
+            CORS_ORIGINS="https://panel.example.test",
+        ),
+    ) as client:
+        blocked = client.post(
+            "/api/v1/integrations/competitors/sync",
+            headers={"origin": "https://evil.example.test"},
+        )
+        assert blocked.status_code == 403
+        assert blocked.json()["error"]["code"] == "forbidden"
+
+        # The allowlisted origin gets past the guard (and then needs auth).
+        allowed = client.post(
+            "/api/v1/integrations/competitors/sync",
+            headers={"origin": "https://panel.example.test"},
+        )
+        assert allowed.status_code == 401
+
+        # Non-browser clients send no Origin; the guard does not block them.
+        assert client.post("/api/v1/auth/logout").status_code == 204
+
+
+def test_cross_site_guard_is_off_for_samesite_lax(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _auth_client(
+        monkeypatch,
+        **_production_mode_env(
+            SESSION_SAMESITE="lax",
+            CORS_ORIGINS="https://panel.example.test",
+        ),
+    ) as client:
+        response = client.post(
+            "/api/v1/auth/logout",
+            headers={"origin": "https://evil.example.test"},
+        )
+        assert response.status_code == 204

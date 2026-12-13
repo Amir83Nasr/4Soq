@@ -246,7 +246,7 @@ function ProductsPageContent() {
     {
       label: "خروجی همه محصولات",
       description:
-        "همهٔ ردیف‌ها بدون فیلتر، مرتب بر اساس دسته‌بندی، با ستون‌های نمایش‌داده‌شده",
+        "همه ردیف‌ها بدون فیلتر، مرتب بر اساس دسته‌بندی، با ستون‌های نمایش‌داده‌شده",
       buildUrl: () =>
         api.productExportUrl(
           // The all-export drops the view filters; group rows by section instead

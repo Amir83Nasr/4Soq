@@ -19,6 +19,7 @@ import { formatPersianDateTime } from "@workspace/ui/lib/date"
 import { formatPersianNumber, toPersianDigits } from "@workspace/ui/lib/number"
 
 import {
+  ApiRequestError,
   api,
   BACKUP_POLL_MS,
   type BackupRecord,
@@ -26,6 +27,7 @@ import {
   type BackupVerification,
   type RestoreStatus,
 } from "@/lib/api"
+import { leaveToLogin } from "@/lib/auth-navigation"
 import { downloadFile } from "@/lib/download"
 import { backupErrorLabel, BACKUP_KIND_LABELS } from "./backup-labels"
 import { BackupDeleteDialog } from "@/components/settings/backup-delete-dialog"
@@ -239,6 +241,8 @@ export function BackupList() {
     Map<number, { backup: string; restore: string | null }>
   >(new Map())
   const seeded = useRef(false)
+  const pollTimer = useRef<number | null>(null)
+  const pollBusy = useRef(false)
 
   // Toast each terminal transition once. The list badges still show the
   // persistent state; the toast makes a background result noticeable.
@@ -279,9 +283,16 @@ export function BackupList() {
   }, [])
 
   const fetchBackups = useCallback(async () => {
-    const rows = await api.backups()
-    reportTransitions(rows)
-    setBackups(rows)
+    try {
+      const rows = await api.backups()
+      reportTransitions(rows)
+      setBackups(rows)
+    } catch (err: unknown) {
+      if (err instanceof ApiRequestError && err.status === 401) {
+        leaveToLogin()
+      }
+      throw err
+    }
   }, [reportTransitions])
 
   useEffect(() => {
@@ -305,7 +316,7 @@ export function BackupList() {
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          toast.error(err instanceof Error ? err.message : "خطایی رخ داد.")
+          fail(err)
           setLoaded(true)
         }
       })
@@ -318,12 +329,31 @@ export function BackupList() {
   const inFlight = isWorkInFlight(backups)
   useEffect(() => {
     if (!inFlight) return
-    const timer = window.setInterval(() => {
-      void fetchBackups().catch(() => {
-        // A transient poll failure must not replace the visible list.
-      })
-    }, BACKUP_POLL_MS)
-    return () => window.clearInterval(timer)
+    let cancelled = false
+    // Self-scheduling instead of setInterval: a slow response must not stack
+    // requests or let an older snapshot overwrite a newer one.
+    const tick = () => {
+      if (cancelled) return
+      if (!pollBusy.current) {
+        pollBusy.current = true
+        void fetchBackups()
+          .catch(() => {
+            // A transient poll failure must not replace the visible list.
+          })
+          .finally(() => {
+            pollBusy.current = false
+          })
+      }
+      pollTimer.current = window.setTimeout(tick, BACKUP_POLL_MS)
+    }
+    pollTimer.current = window.setTimeout(tick, BACKUP_POLL_MS)
+    return () => {
+      cancelled = true
+      if (pollTimer.current !== null) {
+        window.clearTimeout(pollTimer.current)
+        pollTimer.current = null
+      }
+    }
   }, [inFlight, fetchBackups])
 
   const backupPending = backups.some(
@@ -332,6 +362,10 @@ export function BackupList() {
   const restorePending = backups.some(restoreInFlight)
 
   function fail(err: unknown) {
+    if (err instanceof ApiRequestError && err.status === 401) {
+      leaveToLogin()
+      return
+    }
     toast.error(err instanceof Error ? err.message : "خطایی رخ داد.")
   }
 

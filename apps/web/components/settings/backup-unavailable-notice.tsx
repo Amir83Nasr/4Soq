@@ -25,7 +25,7 @@ const TOOL_BLOCKER: Blocker = {
   detail:
     "سرور به ابزارهای pg_dump / pg_restore دسترسی ندارد، بنابراین ساخت و بازیابی نسخه ممکن نیست.",
   remedy:
-    "بستهٔ postgresql-client را روی سرور نصب و سرویس API را راه اندازی مجدد کنید.",
+    "بسته postgresql-client را روی سرور نصب و سرویس API را راه‌اندازی مجدد کنید.",
 }
 
 const STORAGE_BLOCKER: Blocker = {

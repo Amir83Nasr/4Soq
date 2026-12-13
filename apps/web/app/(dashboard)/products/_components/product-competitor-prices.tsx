@@ -337,7 +337,7 @@ function FilledSlotCard({
       {canEdit ? (
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-muted-foreground">
-            لینک صفحهٔ محصول
+            لینک صفحه محصول
           </p>
           <div className="min-w-0 space-y-1">
             <Input
@@ -370,7 +370,7 @@ function FilledSlotCard({
                 role="alert"
                 className="text-[11px] leading-4 text-destructive"
               >
-                دامنهٔ لینک با فروشگاه انتخاب‌شده هم‌خوانی ندارد.
+                دامنه لینک با فروشگاه انتخاب‌شده هم‌خوانی ندارد.
               </p>
             ) : null}
           </div>
@@ -465,7 +465,7 @@ function EmptySlotCard({
 
       <form onSubmit={handleSubmit} className="space-y-2">
         <p className="text-xs font-medium text-muted-foreground">
-          لینک صفحهٔ محصول {STORE_LABELS[store]} را وارد کنید
+          لینک صفحه محصول {STORE_LABELS[store]} را وارد کنید
         </p>
         <div className="min-w-0 space-y-1">
           <Input
@@ -489,7 +489,7 @@ function EmptySlotCard({
           />
           {urlMismatch ? (
             <p role="alert" className="text-[11px] leading-4 text-destructive">
-              دامنهٔ لینک با فروشگاه انتخاب‌شده هم‌خوانی ندارد.
+              دامنه لینک با فروشگاه انتخاب‌شده هم‌خوانی ندارد.
             </p>
           ) : null}
         </div>
@@ -604,7 +604,7 @@ export function ProductCompetitorPrices({
       setListings((current) => [...current, created])
       onChanged?.()
       toast.success("لینک رقیب اضافه شد.")
-      // بررسی خودکار دفعهٔ اول در پس‌زمینه: خطای آن داخل کارت (last_error)
+      // بررسی خودکار دفعه اول در پس‌زمینه: خطای آن داخل کارت (last_error)
       // می‌نشیند و پیام سراسری موفقیت ساخت را خراب نمی‌کند.
       try {
         setBusyKey(created.id)
@@ -673,11 +673,11 @@ export function ProductCompetitorPrices({
           <p className="mt-1 text-xs leading-5 text-muted-foreground">
             {trackingOnly
               ? canEdit
-                ? "لینک محصول را وارد کنید تا قیمت و تغییر روزانهٔ آن ثبت شود."
-                : "قیمت و تغییر روزانهٔ ثبت‌شده را می‌بینید."
+                ? "لینک محصول را وارد کنید تا قیمت و تغییر روزانه آن ثبت شود."
+                : "قیمت و تغییر روزانه ثبت‌شده را می‌بینید."
               : canEdit
                 ? "لینک هر فروشگاه را وارد کنید تا قیمت به‌صورت خودکار بررسی شود."
-                : "قیمت‌ها و وضعیت ثبت‌شدهٔ فروشگاه‌ها را می‌بینید."}
+                : "قیمت‌ها و وضعیت ثبت‌شده فروشگاه‌ها را می‌بینید."}
           </p>
         </div>
         {canEdit ? (

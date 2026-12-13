@@ -163,7 +163,7 @@ export function ProductAIAnalysis({
             <p className="text-sm font-medium">گزارش تحلیلی {productName}</p>
             <p className="text-xs leading-6 text-muted-foreground">
               {canManage
-                ? "فروش ۳۰ روز، موجودی، قیمت رقبا و پیشنهاد خرید را از دادهٔ همین لحظه بررسی می‌کند. گزارش پس از پایان ذخیره می‌شود و با باز کردن دوبارهٔ کالا باقی می‌ماند."
+                ? "فروش ۳۰ روز، موجودی، قیمت رقبا و پیشنهاد خرید را از داده همین لحظه بررسی می‌کند. گزارش پس از پایان ذخیره می‌شود و با باز کردن دوباره کالا باقی می‌ماند."
                 : "هنوز گزارش تحلیلی برای این کالا ثبت نشده است. گزارش‌های تحلیلی توسط مدیر ساخته می‌شوند."}
             </p>
           </div>
@@ -290,7 +290,7 @@ export function ProductAIAnalysis({
             {!busy && report !== "" ? (
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2">
                 <p className="text-[11px] leading-5 text-muted-foreground">
-                  این گزارش بر پایهٔ دادهٔ همین لحظه است و جای تصمیم نهایی مدیر را
+                  این گزارش بر پایه داده همین لحظه است و جای تصمیم نهایی مدیر را
                   نمی‌گیرد.
                 </p>
                 {canManage && (saved !== null || done !== null) ? (

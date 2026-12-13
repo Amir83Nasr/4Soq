@@ -190,6 +190,40 @@ def create_app() -> FastAPI:
                 )
         return await call_next(request)
 
+    @app.middleware("http")
+    async def cross_site_request_guard(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        """Block state-changing cross-site requests when the cookie is SameSite=None.
+
+        Staging runs the frontend and API on different hosts, so the session
+        cookie must be sent cross-site. CORS does not stop a plain HTML form
+        from POSTing to the API, and several triggers (sync, backups) take no
+        body, so the Origin allowlist is the CSRF boundary in that deployment.
+        Requests without an Origin header (curl, server-to-server, tests) stay
+        allowed; development and Production use SameSite=Lax.
+        """
+        settings = get_settings()
+        if settings.session_samesite == "none" and request.method not in {
+            "GET",
+            "HEAD",
+            "OPTIONS",
+            "TRACE",
+        }:
+            origin = (request.headers.get("origin") or "").rstrip("/")
+            allowed = {value.rstrip("/") for value in settings.cors_origins}
+            if origin and origin not in allowed:
+                return JSONResponse(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    content={
+                        "error": {
+                            "code": "forbidden",
+                            "message": "این درخواست از مبدأ مجاز ارسال نشده است.",
+                        }
+                    },
+                )
+        return await call_next(request)
+
     @app.exception_handler(RequestValidationError)
     async def validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
         details: dict[str, list[str]] = {}
@@ -246,6 +280,20 @@ def create_app() -> FastAPI:
         return JSONResponse(
             status_code=exc.status_code,
             content={"error": {"code": codes.get(exc.status_code, "error"), "message": message}},
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, _exc: Exception) -> JSONResponse:
+        """Keep the envelope for unexpected failures and never leak internals."""
+        log.exception("unhandled error on %s %s", request.method, request.url.path)
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "error": {
+                    "code": "internal_error",
+                    "message": "خطای داخلی سرور؛ لطفاً دوباره تلاش کنید.",
+                }
+            },
         )
 
     # Service discovery for humans hitting the bare origin (e.g. browsers).

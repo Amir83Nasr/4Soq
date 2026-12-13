@@ -328,7 +328,7 @@ export const ProductsTable = memo(function ProductsTable(props: TableProps) {
       <Table
         className="table-fixed"
         style={{ minWidth: productTableMinWidth(visibleColumns) }}
-        aria-rowcount={page.items.length}
+        aria-rowcount={page.items.length + 1}
       >
         <ProductsTableHead market={market} columns={visibleColumns} />
         <TableBody ref={bodyRef}>
@@ -387,7 +387,8 @@ export const ProductsTable = memo(function ProductsTable(props: TableProps) {
               <TableRow
                 key={entry.key}
                 tabIndex={0}
-                aria-rowindex={i + 1}
+                aria-rowindex={i + 2}
+                aria-label={`باز کردن جزئیات ${item.name}`}
                 ref={observeRow(entryIndex)}
                 className={cn(
                   "cursor-pointer",
