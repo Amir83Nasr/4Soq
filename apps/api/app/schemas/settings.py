@@ -49,7 +49,7 @@ class SettingsUpdateIn(BaseModel):
             "examples": [
                 {
                     "low_stock_threshold": 10,
-                    "default_page_size": 20,
+                    "default_page_size": 100,
                     "sync_interval_minutes": 720,
                     "competitor_sync_interval_minutes": 1440,
                     "competitor_price_alert_percent": 10,
@@ -63,7 +63,7 @@ class SettingsUpdateIn(BaseModel):
     low_stock_threshold: int | None = Field(
         default=None, ge=0, le=1_000_000, description="Stock at or below this value is low."
     )
-    default_page_size: Literal[0, 10, 20, 50, 100, 500] | None = Field(
+    default_page_size: Literal[0, 10, 100, 500] | None = Field(
         default=None, description="0 means show all products."
     )
     sync_interval_minutes: int | None = Field(

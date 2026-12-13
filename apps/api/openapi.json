@@ -8185,8 +8185,6 @@
                 "enum": [
                   0,
                   10,
-                  20,
-                  50,
                   100,
                   500
                 ]
@@ -8277,7 +8275,7 @@
           {
             "competitor_price_alert_percent": 10,
             "competitor_sync_interval_minutes": 1440,
-            "default_page_size": 20,
+            "default_page_size": 100,
             "low_stock_threshold": 10,
             "product_table_columns": [
               "name",

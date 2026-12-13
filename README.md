@@ -105,7 +105,7 @@ Each app owns its env file: [apps/api/.env.example](apps/api/.env.example) (copy
 | `DATABASE_URL`                   | The **application role** SQLAlchemy URL, e.g. `postgresql+psycopg://charsooq_app:<password>@localhost:5433/charsooq`. The API reads only this URL; it is never used for migrations in Production. In an explicitly identified Production deployment it must be PostgreSQL and must not target localhost or any loopback address.                  |
 | `MIGRATION_DATABASE_URL`         | The **migration role** SQLAlchemy URL used only by Alembic and `scripts/migrate.py`. Required in Production and must use a different PostgreSQL role than `DATABASE_URL`. Development/Staging fall back to `DATABASE_URL` when it is unset.                                                                                                       |
 | `SECRETS_DIR`                    | Optional directory of one-value secret files: `database_url`, `migration_database_url`, `postgres_password`, `session_secret`, `owner_password`, `parsina_password`. Environment variables take precedence; the Production stack mounts it at `/run/secrets`.                                                                                     |
-| `SESSION_SECRET`                 | Validated in production (minimum 32 bytes); the current opaque-token sessions do not sign cookies with it                                                                                                                                                                                                                                         |
+| `SESSION_SECRET`                 | Required and validated in production (minimum 32 bytes). Reserved for cookie signing and CSRF material; the current opaque session tokens do not use it                                                                                                                                                                                           |
 | `SESSION_SAMESITE`               | `lax` (same-site dev) / `none` (split frontend/API hosts, e.g. Staging)                                                                                                                                                                                                                                                                           |
 | `RUN_MIGRATIONS_ON_STARTUP`      | Defaults: `true` in Development/Staging, `false` in Production. `true` runs Alembic in the API lifespan under the advisory lock; Production rejects an explicit `true` so the standalone migration runner must apply schema first.                                                                                                                |
 | `RUN_OWNER_BOOTSTRAP_ON_STARTUP` | Defaults: `true` in Development/Staging, `false` in Production. `true` ensures the env-managed owner in the API lifespan; Production rejects an explicit `true` so `bootstrap_owner.py` is the explicit step (independent of migrations).                                                                                                         |
@@ -299,6 +299,7 @@ make prod-pull      # pull the released API + web images by digest
 make prod-up        # start db -> provision -> migrate -> api -> web -> caddy
 make prod-provision # run idempotent role provisioning once (needs secrets)
 make prod-migrate   # run the locked migration runner once (needs secrets)
+make prod-backup    # take a verified archive now (migrations also do this automatically)
 make prod-ps        # service status and health
 make prod-logs      # follow logs [SSH_HOST=...]
 make prod-down      # stop services; volumes and data are kept
@@ -307,7 +308,9 @@ make prod-down      # stop services; volumes and data are kept
 make prod-deploy                             # run locally on the host
 make prod-deploy SSH_HOST=charsooq            # from a laptop, over SSH
 # A specific version is optional: make prod-deploy VERSION=v1.2.3
-# Rollback is the same command with the previous version tag.
+# Rollback is the same command with the previous version tag, then:
+make prod-watch-hold   # keep the timer from re-deploying the newer release
+make prod-watch-resume # re-enable automatic deploys
 ```
 
 On the server, `make doctor` selects the Production checks from `DEPLOYMENT_ENV=production`
@@ -330,9 +333,12 @@ manually as one-offs, and `make prod-bootstrap-owner` runs the explicit owner CL
 real Production secrets; owner bootstrap remains a separate explicit step.
 
 `deploy.sh` serializes every deployment with an exclusive lock, so the auto-deploy timer and a
-manual `make prod-deploy` cannot overlap. `CHARSOOQ_SESSION_COOKIE_SECURE` must match
-`CHARSOOQ_PUBLIC_SCHEME` (false for the current HTTP-only host, true once HTTPS is enabled), and
-the script refuses a mismatch before changing anything.
+manual `make prod-deploy` cannot overlap. It also verifies that every secret file is owner-only
+(`0400`/`0440`), and when a schema change is pending it takes a verified archive first
+(`CHARSOOQ_ALLOW_UNBACKED_MIGRATION=1` is the explicit emergency override).
+`CHARSOOQ_SESSION_COOKIE_SECURE` must match `CHARSOOQ_PUBLIC_SCHEME` (false for the current
+HTTP-only host, true once HTTPS is enabled), and the script refuses a mismatch before changing
+anything.
 
 ### Images and releases
 

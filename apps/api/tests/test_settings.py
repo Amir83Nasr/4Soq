@@ -92,6 +92,8 @@ def test_settings_reject_invalid_values(client: TestClient) -> None:
     assert client.put("/api/v1/settings", json={"low_stock_threshold": -1}).status_code == 422
     assert client.put("/api/v1/settings", json={"low_stock_threshold": "زیاد"}).status_code == 422
     assert client.put("/api/v1/settings", json={"default_page_size": 15}).status_code == 422
+    assert client.put("/api/v1/settings", json={"default_page_size": 20}).status_code == 422
+    assert client.put("/api/v1/settings", json={"default_page_size": 50}).status_code == 422
     assert client.put("/api/v1/settings", json={"default_page_size": 7}).status_code == 422
 
 
