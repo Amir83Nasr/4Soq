@@ -1,29 +1,19 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { CalendarDaysIcon, Download } from "lucide-react"
-
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { Download } from "lucide-react"
 import { EmptyState, ErrorState } from "@workspace/ui/feedback/state"
 import { PageHeader } from "@workspace/ui/layout/page-header"
 import { Badge } from "@workspace/ui/primitives/badge"
 import { Button } from "@workspace/ui/primitives/button"
 import { Card, CardContent } from "@workspace/ui/primitives/card"
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@workspace/ui/primitives/popover"
-import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
-  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/primitives/select"
-import { Separator } from "@workspace/ui/primitives/separator"
 import { Skeleton } from "@workspace/ui/primitives/skeleton"
 import { Spinner } from "@workspace/ui/primitives/spinner"
 import {
@@ -42,24 +32,17 @@ import {
 } from "@workspace/ui/primitives/tabs"
 import { toast } from "@workspace/ui/primitives/sonner"
 import {
-  compareJalaliParts,
   formatJalaliParts,
-  jalaliDaySpan,
-  jalaliPartsToIsoDay,
-  toJalaliParts,
   toJalaliPartsUtc,
   type JalaliParts,
 } from "@workspace/ui/lib/jalali"
 import { toPersianDigits } from "@workspace/ui/lib/number"
 import { PersianNumber } from "@workspace/ui/persian/persian-number"
-import { JalaliRangeCalendar } from "@workspace/ui/persian/persian-calendar"
 import { Price } from "@workspace/ui/persian/price"
-
 import {
   ApiRequestError,
   GENERIC_ERROR_MESSAGE,
   api,
-  type CardexPeriod,
   type CardexPeriodKey,
   type ReportFilters,
   type ReportKind,
@@ -68,26 +51,18 @@ import {
 } from "@/lib/api"
 import { leaveToLogin } from "@/lib/auth-navigation"
 import { downloadFile } from "@/lib/download"
+import {
+  FALLBACK_PERIODS,
+  PeriodRangePicker,
+  type CustomRange,
+} from "@/components/reports/period-range-picker"
 import { useSession } from "@/components/auth/session-provider"
 import {
   DataTableToolbar,
   SearchInput,
 } from "@/components/data/data-table-toolbar"
 import { ReportAIAnalysis } from "./report-ai-analysis"
-
-const FALLBACK_PERIODS: CardexPeriod[] = [
-  { key: "today", label: "امروز", from_date: "", to_date: "" },
-  { key: "3_days", label: "۳ روز گذشته", from_date: "", to_date: "" },
-  { key: "7_days", label: "۷ روز گذشته", from_date: "", to_date: "" },
-  { key: "30_days", label: "۳۰ روز گذشته", from_date: "", to_date: "" },
-]
-
-const MAX_CUSTOM_RANGE_DAYS = 90
-const CUSTOM_RANGE_LIMIT_HINT = "بازه دلخواه حداکثر ۹۰ روز است."
-const CUSTOM_RANGE_TOO_LONG = "بازه انتخابی بیش از ۹۰ روز است."
 const SEARCH_DEBOUNCE_MS = 400
-
-type CustomRange = { from: string; to: string }
 
 function isoDayToJalali(iso: string): JalaliParts {
   return toJalaliPartsUtc(new Date(`${iso}T00:00:00Z`))
@@ -276,14 +251,6 @@ export function ReportDetail({
   const [reloadKey, setReloadKey] = useState(0)
   const [exporting, setExporting] = useState(false)
 
-  const [pickerOpen, setPickerOpen] = useState(false)
-  const [draftFrom, setDraftFrom] = useState<JalaliParts | null>(null)
-  const [draftTo, setDraftTo] = useState<JalaliParts | null>(null)
-  const [rangeError, setRangeError] = useState<string | null>(null)
-  const previousPeriod = useRef<CardexPeriodKey>("30_days")
-  const pickerAnchor = useRef<HTMLDivElement | null>(null)
-
-  const today = useMemo(() => toJalaliParts(new Date()), [])
   const goLogin = useCallback(() => leaveToLogin(), [])
 
   useEffect(() => {
@@ -335,84 +302,11 @@ export function ReportDetail({
   const periods = report?.periods?.length ? report.periods : FALLBACK_PERIODS
   const refreshing = loading && report !== null
 
-  function periodLabel(value: CardexPeriodKey | null): string {
-    if (value === "custom") {
-      return customRange
-        ? `${formatJalaliParts(isoDayToJalali(customRange.from))} تا ${formatJalaliParts(isoDayToJalali(customRange.to))}`
-        : "بازه دلخواه"
-    }
-    return periods.find((item) => item.key === value)?.label ?? "۳۰ روز گذشته"
-  }
-
-  function openCustomPicker() {
-    setRangeError(null)
-    setPickerOpen(true)
-    if (customRange !== null) {
-      setDraftFrom(isoDayToJalali(customRange.from))
-      setDraftTo(isoDayToJalali(customRange.to))
-      return
-    }
-    if (report !== null) {
-      setDraftFrom(isoDayToJalali(report.from_date))
-      setDraftTo(isoDayToJalali(report.to_date))
-      return
-    }
-    setDraftFrom(null)
-    setDraftTo(null)
-  }
-
-  function handlePeriodChange(value: CardexPeriodKey) {
-    if (value === "custom") {
-      if (period !== "custom") previousPeriod.current = period
-      setPeriod("custom")
-      openCustomPicker()
-      return
-    }
-    setPickerOpen(false)
-    setPeriod(value)
-  }
-
-  function handlePickerOpenChange(open: boolean) {
-    setPickerOpen(open)
-    if (!open && period === "custom" && customRange === null) {
-      setPeriod(previousPeriod.current)
-    }
-  }
-
-  function handleSelectDay(day: JalaliParts) {
-    setRangeError(null)
-    if (draftFrom === null || draftTo !== null) {
-      setDraftFrom(day)
-      setDraftTo(null)
-      return
-    }
-    if (compareJalaliParts(day, draftFrom) < 0) {
-      setDraftTo(draftFrom)
-      setDraftFrom(day)
-      return
-    }
-    setDraftTo(day)
-  }
-
-  function applyCustomRange() {
-    if (draftFrom === null || draftTo === null) return
-    if (jalaliDaySpan(draftFrom, draftTo) > MAX_CUSTOM_RANGE_DAYS) {
-      setRangeError(CUSTOM_RANGE_TOO_LONG)
-      return
-    }
-    setCustomRange({
-      from: jalaliPartsToIsoDay(draftFrom),
-      to: jalaliPartsToIsoDay(draftTo),
-    })
-    setPickerOpen(false)
-  }
-
   function clearFilters() {
     setQuery("")
     setDebouncedQuery("")
     setSaleTypeId(null)
     setCustomRange(null)
-    setPickerOpen(false)
     setPeriod("30_days")
   }
 
@@ -481,105 +375,18 @@ export function ReportDetail({
           className="max-md:h-11"
         />
 
-        <div
-          ref={pickerAnchor}
-          className="flex w-full items-center gap-1 sm:w-auto"
-        >
-          <Popover open={pickerOpen} onOpenChange={handlePickerOpenChange}>
-            <Select
-              value={period}
-              onValueChange={(value) =>
-                handlePeriodChange(value as CardexPeriodKey)
-              }
-            >
-              <SelectTrigger
-                className="w-full sm:w-44"
-                aria-label={`بازه زمانی گزارش ${noun}`}
-              >
-                <SelectValue>
-                  {(value: string | null) =>
-                    periodLabel(value as CardexPeriodKey | null)
-                  }
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent align="start">
-                <SelectGroup>
-                  <SelectLabel>بازه گزارش</SelectLabel>
-                  {periods.map((item) => (
-                    <SelectItem key={item.key} value={item.key}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-                <SelectSeparator />
-                <SelectGroup>
-                  <SelectItem value="custom">بازه دلخواه…</SelectItem>
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            {period === "custom" ? (
-              <PopoverTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon-sm"
-                    aria-label="تغییر بازه دلخواه"
-                    className="max-md:size-11"
-                  />
-                }
-              >
-                <CalendarDaysIcon />
-              </PopoverTrigger>
-            ) : null}
-            <PopoverContent
-              anchor={pickerAnchor}
-              align="start"
-              className="w-78 p-3"
-            >
-              <JalaliRangeCalendar
-                from={draftFrom}
-                to={draftTo}
-                maxDate={today}
-                onSelect={handleSelectDay}
-              />
-              <Separator className="my-3" />
-              <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                <span>
-                  از: {draftFrom ? formatJalaliParts(draftFrom) : "—"}
-                </span>
-                <span>تا: {draftTo ? formatJalaliParts(draftTo) : "—"}</span>
-              </div>
-              <p className="mt-2 text-[11px] leading-4 text-muted-foreground">
-                {CUSTOM_RANGE_LIMIT_HINT}
-              </p>
-              {rangeError ? (
-                <p role="alert" className="mt-2 text-[11px] text-destructive">
-                  {rangeError}
-                </p>
-              ) : null}
-              <div className="mt-3 flex items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  className="flex-1"
-                  disabled={draftFrom === null || draftTo === null}
-                  onClick={applyCustomRange}
-                >
-                  اعمال بازه
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setPickerOpen(false)}
-                >
-                  بستن
-                </Button>
-              </div>
-            </PopoverContent>
-          </Popover>
-        </div>
+        <PeriodRangePicker
+          periods={periods}
+          period={period}
+          onPeriodChange={setPeriod}
+          customRange={customRange}
+          onCustomRangeChange={setCustomRange}
+          fallbackFrom={report?.from_date ?? null}
+          fallbackTo={report?.to_date ?? null}
+          defaultPeriod="30_days"
+          ariaLabel={`بازه زمانی گزارش ${noun}`}
+          triggerClassName="w-full sm:w-44"
+        />
 
         {kind === "sale" && report?.sale_types?.length ? (
           <Select
