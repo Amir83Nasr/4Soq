@@ -3,6 +3,11 @@
 import { Button } from "@workspace/ui/primitives/button"
 import { BusyRefreshIcon } from "@workspace/ui/primitives/busy-refresh-icon"
 import { toast } from "@workspace/ui/primitives/sonner"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@workspace/ui/primitives/tooltip"
 import { toPersianDigits } from "@workspace/ui/lib/number"
 
 import { api, type CompetitorSyncStatus } from "@/lib/api"
@@ -41,15 +46,21 @@ export function CompetitorSyncPanel({
       stuckMessage:
         "به‌روزرسانی بیش از حد طول کشیده است؛ بعداً وضعیت را بررسی کنید.",
       onFinished: (data, failed) => {
+        const summary =
+          data.last_checked > 0
+            ? ` — ${toPersianDigits(data.last_updated)} موفق، ${toPersianDigits(data.last_failed)} ناموفق`
+            : ""
         if (failed) {
           const detail = data.last_error
             ? `: ${toPersianDigits(data.last_error)}`
             : ""
           toast.error(`آخرین به‌روزرسانی قیمت رقبا ناموفق بود${detail}`)
         } else if (data.last_partial) {
-          toast.info("مهلت این به‌روزرسانی تمام شد؛ برای ادامه دوباره بزنید.")
+          toast.info(
+            `مهلت این به‌روزرسانی تمام شد${summary}؛ برای ادامه دوباره بزنید.`
+          )
         } else {
-          toast.success("قیمت رقبا به‌روزرسانی شد.")
+          toast.success(`قیمت رقبا به‌روزرسانی شد${summary}`)
         }
       },
     })
@@ -85,10 +96,10 @@ export function CompetitorSyncPanel({
         </span>
         <span className="hidden sm:inline">به‌روزرسانی قیمت رقبا</span>
       </Button>
-      {/* Reserve the running layout (two text lines + the progress bar) so
-          short/long status states swap without moving the content below. */}
+      {/* Two-line reserve (32px) covers the running line + bar and a wrapped
+          error, so status states swap without moving the content below. */}
       <div
-        className="hidden min-h-10 w-full text-start text-xs leading-4 text-muted-foreground sm:block"
+        className="hidden min-h-8 w-full text-start text-xs leading-4 text-muted-foreground sm:block"
         aria-live="polite"
       >
         {loading ? (
@@ -100,18 +111,26 @@ export function CompetitorSyncPanel({
             <span className="sr-only">در حال بارگذاری وضعیت…</span>
           </span>
         ) : running ? (
-          <div className="flex flex-col gap-0.5">
-            <span>
-              {progressPercent !== null
-                ? `${toPersianDigits(progressPercent)}٪ — ${toPersianDigits(progressDone)} از ${toPersianDigits(progressTotal)} لینک`
-                : "به‌روزرسانی قیمت رقبا در حال اجراست"}
-            </span>
+          <div className="flex flex-col gap-1">
             {progressPercent !== null ? (
               <>
-                <span>
-                  {toPersianDigits(status?.running_updated ?? 0)} موفق ·{" "}
-                  {toPersianDigits(status?.running_failed ?? 0)} ناموفق
-                </span>
+                <Tooltip>
+                  <TooltipTrigger render={<span className="cursor-help" />}>
+                    {toPersianDigits(progressPercent)}٪ —{" "}
+                    {toPersianDigits(progressDone)} از{" "}
+                    {toPersianDigits(progressTotal)} لینک
+                    {(status?.running_failed ?? 0) > 0 ? (
+                      <span className="text-destructive">
+                        {" · "}
+                        {toPersianDigits(status?.running_failed ?? 0)} ناموفق
+                      </span>
+                    ) : null}
+                  </TooltipTrigger>
+                  <TooltipContent side="top">
+                    {toPersianDigits(status?.running_updated ?? 0)} موفق ·{" "}
+                    {toPersianDigits(status?.running_failed ?? 0)} ناموفق
+                  </TooltipContent>
+                </Tooltip>
                 <div
                   role="progressbar"
                   aria-label="پیشرفت به‌روزرسانی قیمت رقبا"
@@ -126,7 +145,9 @@ export function CompetitorSyncPanel({
                   />
                 </div>
               </>
-            ) : null}
+            ) : (
+              <span>به‌روزرسانی قیمت رقبا در حال اجراست</span>
+            )}
           </div>
         ) : failed && status?.last_error ? (
           <span className="text-destructive">

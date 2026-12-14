@@ -1351,3 +1351,13 @@ def test_manual_time_budget_stops_with_links_left(
     body = client.get("/api/v1/integrations/competitors/status").json()
     assert body["last_partial"] is True
     service._state.release(acquired_at=acquired_at, success=True)
+
+
+def test_store_interval_scales_from_the_base_setting(monkeypatch: MonkeyPatch) -> None:
+    """Digikala is paced faster; the heavy-page stores are paced slower."""
+    _stub_settings(monkeypatch, interval=3.0)
+    assert prices.store_interval_seconds("digikala") == pytest.approx(2.0)
+    assert prices.store_interval_seconds("technolife") == pytest.approx(3.0)
+    assert prices.store_interval_seconds("sofa") == pytest.approx(4.0)
+    assert prices.store_interval_seconds("digifresh") == pytest.approx(4.0)
+    assert prices.store_interval_seconds("other") == pytest.approx(3.0)

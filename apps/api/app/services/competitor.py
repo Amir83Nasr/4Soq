@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.top_groups import TopGroup
+from app.integrations.competitor_prices import store_interval_seconds
 from app.models import CompetitorListing
 from app.repositories.competitor import CompetitorRepository, DailyPriceChange
 from app.schemas.competitor import (
@@ -402,7 +403,7 @@ class CompetitorService:
         if row is None:
             raise CompetitorNotFoundError
         now = datetime.now(UTC)
-        interval = get_settings().competitor_request_interval_seconds
+        interval = store_interval_seconds(row.store)
         if (
             row.last_checked_at is not None
             and (now - _aware(row.last_checked_at)).total_seconds() < interval

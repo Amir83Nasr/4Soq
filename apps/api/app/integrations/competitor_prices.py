@@ -51,6 +51,23 @@ _DIGIKALA_API_HEADERS = {
 }
 _EARLY_PARSE_MIN_BYTES = 32_768
 
+# Per-store tuning relative to COMPETITOR_REQUEST_INTERVAL_SECONDS. Digikala
+# answers from a small public JSON API, while Technolife walks redirect chains
+# and Sofa/DigiFresh download full product pages, so those keep the base rate.
+STORE_INTERVAL_FACTORS: dict[str, float] = {
+    "digikala": 2 / 3,
+    "technolife": 1.0,
+    "sofa": 4 / 3,
+    "digifresh": 4 / 3,
+}
+
+
+def store_interval_seconds(store: str) -> float:
+    """The politeness interval for one store, scaled from the base setting."""
+    return get_settings().competitor_request_interval_seconds * STORE_INTERVAL_FACTORS.get(
+        store, 1.0
+    )
+
 
 class PriceFetchError(Exception):
     def __init__(self, status: str, message: str) -> None:
@@ -156,7 +173,7 @@ def _acquire_slot(rate_key: str) -> None:
                 "دریافت از این فروشگاه موقتاً متوقف شده است؛ چند دقیقه بعد دوباره تلاش کنید",
             )
         now = time.monotonic()
-        interval = get_settings().competitor_request_interval_seconds
+        interval = store_interval_seconds(rate_key)
         due = _host_last_request.get(rate_key, 0) + interval
         scheduled = max(due, now)
         _host_last_request[rate_key] = scheduled
@@ -175,9 +192,9 @@ def _mark_blocked(rate_key: str) -> None:
         _host_blocked_until[rate_key] = time.monotonic() + 6 * 3600
 
 
-def _polite_sleep() -> None:
-    """Sleep one politeness interval before a single retry attempt."""
-    time.sleep(get_settings().competitor_request_interval_seconds)
+def _polite_sleep(store: str) -> None:
+    """Sleep this store's politeness interval before a single retry attempt."""
+    time.sleep(store_interval_seconds(store))
 
 
 def _cache_get(key: str) -> FetchedPrice | None:
@@ -287,7 +304,7 @@ def _request(
             except httpx.HTTPError as exc:
                 if attempt == 0:
                     attempt = 1
-                    _polite_sleep()
+                    _polite_sleep(rate_key)
                     continue
                 raise PriceFetchError("failed", "دریافت صفحه با خطای شبکه روبه‌رو شد") from exc
             if status_code in (403, 429):
@@ -310,7 +327,7 @@ def _request(
             if status_code >= 500:
                 if attempt == 0:
                     attempt = 1
-                    _polite_sleep()
+                    _polite_sleep(rate_key)
                     continue
                 raise PriceFetchError(
                     "unavailable", f"فروشگاه موقتاً پاسخ‌گو نیست (HTTP {status_code})"
@@ -909,7 +926,7 @@ def _fetch_digikala_api(product_id: str, client: httpx.Client | None = None) -> 
             except httpx.HTTPError as exc:
                 if attempt == 0:
                     attempt = 1
-                    _polite_sleep()
+                    _polite_sleep("digikala")
                     continue
                 raise PriceFetchError(
                     "failed", "دریافت قیمت دیجی‌کالا با خطای شبکه روبه‌رو شد"
@@ -926,7 +943,7 @@ def _fetch_digikala_api(product_id: str, client: httpx.Client | None = None) -> 
             if status_code >= 500:
                 if attempt == 0:
                     attempt = 1
-                    _polite_sleep()
+                    _polite_sleep("digikala")
                     continue
                 raise PriceFetchError(
                     "unavailable", f"سرویس دیجی‌کالا موقتاً پاسخ‌گو نیست (HTTP {status_code})"
