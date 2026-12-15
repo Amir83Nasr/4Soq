@@ -8,6 +8,7 @@ from app.models.catalog import Category, Product, SaleType
 from app.models.competitor import (
     CompetitorListing,
     CompetitorPriceObservation,
+    CompetitorStoreCooldown,
     CompetitorSyncState,
 )
 from app.models.parsina import ParsinaSyncState
@@ -25,6 +26,7 @@ __all__ = [
     "Category",
     "CompetitorListing",
     "CompetitorPriceObservation",
+    "CompetitorStoreCooldown",
     "CompetitorSyncState",
     "ParsinaSyncState",
     "Product",

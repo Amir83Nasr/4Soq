@@ -3,14 +3,19 @@
 from collections.abc import Iterator
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select
 
 from app.models import CompetitorListing, CompetitorPriceObservation, Product
+from app.models.competitor import CompetitorStoreCooldown
 from app.repositories.products import ProductFilters, product_base_criteria
+
+if TYPE_CHECKING:
+    from sqlalchemy.engine import CursorResult
 
 
 class DailyPriceChange(NamedTuple):
@@ -266,6 +271,34 @@ class CompetitorRepository:
 
     def get(self, listing_id: int) -> CompetitorListing | None:
         return self._session.get(CompetitorListing, listing_id)
+
+    def store_cooldown(self, store: str) -> datetime | None:
+        """Return the store's cooldown deadline, forcing a fresh DB read."""
+        row = self._session.get(CompetitorStoreCooldown, store, populate_existing=True)
+        return row.blocked_until if row is not None else None
+
+    def set_store_cooldown(self, store: str, until: datetime) -> None:
+        """Upsert a store's cooldown deadline (shared across API workers)."""
+        result = cast(
+            "CursorResult[Any]",
+            self._session.execute(
+                update(CompetitorStoreCooldown)
+                .where(CompetitorStoreCooldown.store == store)
+                .values(blocked_until=until)
+            ),
+        )
+        if result.rowcount and result.rowcount > 0:
+            return
+        try:
+            with self._session.begin_nested():
+                self._session.add(CompetitorStoreCooldown(store=store, blocked_until=until))
+        except IntegrityError:
+            # Another worker inserted the same store row concurrently.
+            self._session.execute(
+                update(CompetitorStoreCooldown)
+                .where(CompetitorStoreCooldown.store == store)
+                .values(blocked_until=until)
+            )
 
     def get_by_product_store(
         self, product_id: int, store: str, exclude_id: int | None = None

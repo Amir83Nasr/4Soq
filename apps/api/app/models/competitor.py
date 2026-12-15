@@ -146,6 +146,22 @@ class CompetitorSyncState(Base):
     running_done: Mapped[int | None] = mapped_column(Integer, nullable=True)
     running_updated: Mapped[int | None] = mapped_column(Integer, nullable=True)
     running_failed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    running_blocked: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_blocked: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # True when a manual run stopped at its time budget with links left; the
     # next press continues from the oldest links.
     last_partial: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class CompetitorStoreCooldown(Base):
+    """Rate-limit park per store, shared by every API worker.
+
+    The in-process cooldown dict still fails fast inside one worker; this row
+    carries the same window to the other workers so a 403/429 parks the store
+    everywhere instead of only in the process that saw it.
+    """
+
+    __tablename__ = "competitor_store_cooldowns"
+
+    store: Mapped[str] = mapped_column(String(30), primary_key=True)
+    blocked_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

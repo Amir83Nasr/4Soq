@@ -257,6 +257,10 @@ services:
       <<: *api-runtime-env
       # --proxy-headers trusts forwarded headers only from web's fixed address.
       FORWARDED_ALLOW_IPS: ${CHARSOOQ_WEB_EDGE_IP:?set CHARSOOQ_WEB_EDGE_IP to the web fixed address on edge}
+      # Competitor refresh tuning; the host env file can override these.
+      COMPETITOR_REQUEST_INTERVAL_SECONDS: ${COMPETITOR_REQUEST_INTERVAL_SECONDS:-3}
+      COMPETITOR_PRICE_TTL_HOURS: ${COMPETITOR_PRICE_TTL_HOURS:-24}
+      COMPETITOR_MANUAL_BUDGET_SECONDS: ${COMPETITOR_MANUAL_BUDGET_SECONDS:-900}
     volumes:
       - backups:/var/backups/charsooq
     networks:

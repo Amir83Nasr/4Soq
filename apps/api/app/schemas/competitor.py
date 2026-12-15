@@ -186,6 +186,14 @@ class CompetitorSyncStatusOut(BaseModel):
     running_failed: int | None = Field(
         default=None, description="Links that failed so far in the current run."
     )
+    running_blocked: int | None = Field(
+        default=None,
+        description="Failed links parked by a store cooldown so far in the current run.",
+    )
+    last_blocked: int = Field(
+        default=0,
+        description="Links skipped by a store cooldown in the last run.",
+    )
     last_partial: bool = Field(
         default=False,
         description="The last manual run stopped at its time budget with links left.",

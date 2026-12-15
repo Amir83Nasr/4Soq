@@ -6573,6 +6573,24 @@
             "title": "Running Failed",
             "description": "Links that failed so far in the current run."
           },
+          "running_blocked": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Blocked",
+            "description": "Failed links parked by a store cooldown so far in the current run."
+          },
+          "last_blocked": {
+            "type": "integer",
+            "title": "Last Blocked",
+            "description": "Links skipped by a store cooldown in the last run.",
+            "default": 0
+          },
           "last_partial": {
             "type": "boolean",
             "title": "Last Partial",

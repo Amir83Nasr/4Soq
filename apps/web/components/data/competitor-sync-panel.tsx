@@ -28,6 +28,12 @@ interface Props {
   onUnauthorized: () => void
 }
 
+/** Remaining time of the running refresh, rounded to whole minutes. */
+function formatEta(seconds: number): string {
+  if (seconds < 60) return "کمتر از یک دقیقه دیگر"
+  return `حدود ${toPersianDigits(Math.ceil(seconds / 60))} دقیقه دیگر`
+}
+
 export function CompetitorSyncPanel({
   initialLastSuccess = null,
   onStatus,
@@ -50,6 +56,10 @@ export function CompetitorSyncPanel({
           data.last_checked > 0
             ? ` — ${toPersianDigits(data.last_updated)} موفق، ${toPersianDigits(data.last_failed)} ناموفق`
             : ""
+        const blockedNote =
+          data.last_blocked > 0
+            ? ` (${toPersianDigits(data.last_blocked)} لینک به دلیل محدودیت بررسی نشد)`
+            : ""
         if (failed) {
           const detail = data.last_error
             ? `: ${toPersianDigits(data.last_error)}`
@@ -57,10 +67,10 @@ export function CompetitorSyncPanel({
           toast.error(`آخرین به‌روزرسانی قیمت رقبا ناموفق بود${detail}`)
         } else if (data.last_partial) {
           toast.info(
-            `مهلت این به‌روزرسانی تمام شد${summary}؛ برای ادامه دوباره بزنید.`
+            `مهلت این به‌روزرسانی تمام شد${summary}${blockedNote}؛ برای ادامه دوباره بزنید.`
           )
         } else {
-          toast.success(`قیمت رقبا به‌روزرسانی شد${summary}`)
+          toast.success(`قیمت رقبا به‌روزرسانی شد${summary}${blockedNote}`)
         }
       },
     })
@@ -74,6 +84,22 @@ export function CompetitorSyncPanel({
   const progressPercent =
     progressTotal > 0
       ? Math.min(100, Math.round((progressDone / progressTotal) * 100))
+      : null
+  // Remaining time from the observed average rate; hidden until a few seconds
+  // of progress exist so the first estimate is not noisy.
+  const startedAt =
+    status?.running_since != null ? Date.parse(status.running_since) : null
+  const elapsedSeconds =
+    startedAt !== null && !Number.isNaN(startedAt)
+      ? Math.max(0, (now - startedAt) / 1000)
+      : 0
+  const etaSeconds =
+    running &&
+    progressPercent !== null &&
+    progressDone > 0 &&
+    progressTotal > progressDone &&
+    elapsedSeconds >= 5
+      ? ((progressTotal - progressDone) * elapsedSeconds) / progressDone
       : null
 
   return (
@@ -127,8 +153,18 @@ export function CompetitorSyncPanel({
                     ) : null}
                   </TooltipTrigger>
                   <TooltipContent side="top">
-                    {toPersianDigits(status?.running_updated ?? 0)} موفق ·{" "}
-                    {toPersianDigits(status?.running_failed ?? 0)} ناموفق
+                    <span className="flex flex-col gap-0.5">
+                      <span>
+                        {toPersianDigits(status?.running_updated ?? 0)} موفق ·{" "}
+                        {toPersianDigits(status?.running_failed ?? 0)} ناموفق
+                        {(status?.running_blocked ?? 0) > 0
+                          ? ` (${toPersianDigits(status?.running_blocked ?? 0)} بلاک‌شده)`
+                          : null}
+                      </span>
+                      {etaSeconds !== null ? (
+                        <span>{formatEta(etaSeconds)}</span>
+                      ) : null}
+                    </span>
                   </TooltipContent>
                 </Tooltip>
                 <div

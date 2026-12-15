@@ -110,6 +110,8 @@ def _competitor_status(session: Session) -> CompetitorSyncStatusOut:
         running_done=state.running_done,
         running_updated=state.running_updated,
         running_failed=state.running_failed,
+        running_blocked=state.running_blocked,
+        last_blocked=state.last_blocked,
         last_partial=state.last_partial,
     )
 

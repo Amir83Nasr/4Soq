@@ -50,6 +50,10 @@ _DIGIKALA_API_HEADERS = {
     "Referer": "https://www.digikala.com/",
 }
 _EARLY_PARSE_MIN_BYTES = 32_768
+# A 403/429 parks the whole store for this long; shared with the service layer
+# so the cooldown row in the database matches the in-process one.
+STORE_BLOCK_SECONDS = 6 * 3600
+STORE_BLOCKED_MESSAGE = "دریافت از این فروشگاه موقتاً متوقف شده است؛ چند دقیقه بعد دوباره تلاش کنید"
 
 # Per-store tuning relative to COMPETITOR_REQUEST_INTERVAL_SECONDS. Digikala
 # answers from a small public JSON API, while Technolife walks redirect chains
@@ -168,10 +172,7 @@ def _acquire_slot(rate_key: str) -> None:
     """
     with _lock:
         if _host_blocked_until.get(rate_key, 0) > time.monotonic():
-            raise PriceFetchError(
-                "blocked",
-                "دریافت از این فروشگاه موقتاً متوقف شده است؛ چند دقیقه بعد دوباره تلاش کنید",
-            )
+            raise PriceFetchError("blocked", STORE_BLOCKED_MESSAGE)
         now = time.monotonic()
         interval = store_interval_seconds(rate_key)
         due = _host_last_request.get(rate_key, 0) + interval
@@ -186,10 +187,15 @@ def _is_blocked(rate_key: str) -> bool:
         return _host_blocked_until.get(rate_key, 0) > time.monotonic()
 
 
+def store_is_blocked(store: str) -> bool:
+    """True while the in-process cooldown parks this store."""
+    return _is_blocked(store)
+
+
 def _mark_blocked(rate_key: str) -> None:
     """Park a store after 403/429 so later checks fail fast without sleeping."""
     with _lock:
-        _host_blocked_until[rate_key] = time.monotonic() + 6 * 3600
+        _host_blocked_until[rate_key] = time.monotonic() + STORE_BLOCK_SECONDS
 
 
 def _polite_sleep(store: str) -> None:
@@ -1046,6 +1052,10 @@ def fetch_competitor_price(
     # Previously robots.txt consumed a slot and the page waited another full
     # interval (~+5s on every cold check).
     _acquire_slot(store)
+    # Another worker may have parked the store while this one slept for its
+    # slot; fail fast instead of sending a request into the cooldown.
+    if store_is_blocked(store):
+        raise PriceFetchError("blocked", STORE_BLOCKED_MESSAGE)
     owned = client is None
     active = client if client is not None else new_client()
     try:

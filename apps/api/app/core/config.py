@@ -459,6 +459,9 @@ class Settings(DatabaseSettings):
     # parks the whole store for six hours (see ``_mark_blocked``).
     competitor_request_interval_seconds: float = Field(default=3.0, ge=1, le=300)
     competitor_price_ttl_hours: int = Field(default=24, ge=1, le=720)
+    # Manual runs refresh the oldest links first and stop when this budget is
+    # spent, marking the run partial; the next press continues.
+    competitor_manual_budget_seconds: int = Field(default=15 * 60, ge=60, le=3600)
     # Local archive directory. Empty means the environment default: the gitignored
     # repo data directory in Development, /var/backups/charsooq in Production
     # (a named Docker volume, created with the API image's UID).

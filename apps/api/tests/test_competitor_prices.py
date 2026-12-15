@@ -959,6 +959,7 @@ def test_global_sync_counts_failures_without_aborting(
     monkeypatch.setattr("app.services.competitor_check.fetch_competitor_price", flaky_fetch)
     result = CompetitorSyncService(db_session).run()
     assert (result.checked, result.updated, result.failed) == (2, 1, 1)
+    assert result.blocked == 1
 
 
 def test_global_sync_skips_inactive_links(
@@ -1113,12 +1114,12 @@ def test_blocked_fetch_does_not_throttle_the_next_check(
     assert result.status == "success"
 
 
-def test_global_sync_uses_one_worker_per_store(
+def test_global_sync_runs_two_workers_per_store(
     client: TestClient, monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Links of one store stay in a single worker; stores run in parallel."""
+    """Two links of one store run in parallel chunks; other stores too."""
     first_id, second_id = _seed_two_products_with_links(client)
-    # Add a second digikala link so that store has two links to serialize.
+    # Add a second digikala link so that store has two chunks to overlap.
     third = client.post(
         "/api/v1/products",
         json={"name": "یخچال سه", "sku": "FRIDGE-C", "price": 95000000},
@@ -1132,21 +1133,14 @@ def test_global_sync_uses_one_worker_per_store(
     engine = _thread_safe_engine(tmp_path)
 
     barrier = threading.Barrier(2, timeout=15)
-    digikala_calls = 0
-    digikala_lock = threading.Lock()
-    store_starts: list[str] = []
+    seen: list[str] = []
+    seen_lock = threading.Lock()
 
     def tracking_fetch(store: str, _url: str, **_kwargs: object) -> FetchedPrice:
-        nonlocal digikala_calls
+        with seen_lock:
+            seen.append(store)
         if store == "digikala":
-            with digikala_lock:
-                digikala_calls += 1
-                call_no = digikala_calls
-            if call_no == 1:
-                store_starts.append("digikala")
-                barrier.wait()  # waits for the technolife worker
-        else:
-            store_starts.append(store)
+            # Both digikala chunks must be in flight at the same time.
             barrier.wait()
         return FetchedPrice(Decimal("27000000"), "IRR", True, datetime.now(UTC))
 
@@ -1155,8 +1149,7 @@ def test_global_sync_uses_one_worker_per_store(
     with factory() as session:
         result = CompetitorSyncService(session, session_factory=factory).run()
     assert (result.checked, result.updated, result.failed) == (3, 3, 0)
-    assert digikala_calls == 2
-    assert sorted(store_starts) == ["digikala", "technolife"]
+    assert sorted(seen) == ["digikala", "digikala", "technolife"]
 
 
 def test_global_sync_skips_links_with_fresh_price(
@@ -1204,6 +1197,7 @@ def test_sync_status_reports_live_progress(client: TestClient, db_session: Sessi
         done=3,
         updated=2,
         failed=1,
+        blocked=1,
     )
 
     body = client.get("/api/v1/integrations/competitors/status").json()
@@ -1212,6 +1206,8 @@ def test_sync_status_reports_live_progress(client: TestClient, db_session: Sessi
     assert body["running_done"] == 3
     assert body["running_updated"] == 2
     assert body["running_failed"] == 1
+    assert body["running_blocked"] == 1
+    assert body["last_blocked"] == 0
     assert body["last_partial"] is False
 
     assert repo.release(acquired_at=acquired_at, success=True)
@@ -1221,6 +1217,7 @@ def test_sync_status_reports_live_progress(client: TestClient, db_session: Sessi
     assert body["running_done"] is None
     assert body["running_updated"] is None
     assert body["running_failed"] is None
+    assert body["running_blocked"] is None
 
 
 def test_run_mutations_from_a_lost_lock_are_ignored(
@@ -1313,22 +1310,19 @@ def test_manual_time_budget_stops_with_links_left(
         use_cache: bool,
         on_done: Any,
         stop: Any,
-    ) -> dict[int, bool]:
-        results: dict[int, bool] = {}
+    ) -> dict[int, str]:
+        results: dict[int, str] = {}
         for listing_id in listing_ids:
             if stop is not None and stop.is_set():
                 break
             time.sleep(0.05)
-            results[listing_id] = True
-            on_done(True)
+            results[listing_id] = "success"
+            on_done("success")
         return results
 
     monkeypatch.setattr(service, "_check_store", fake_check_store)
     monkeypatch.setattr("app.services.competitor_sync.PROGRESS_FLUSH_SECONDS", 0.01)
-    rows: list[Any] = [
-        SimpleNamespace(id=1, store="digikala"),
-        SimpleNamespace(id=2, store="digikala"),
-    ]
+    rows: list[Any] = [SimpleNamespace(id=index, store="digikala") for index in range(4)]
     results, partial = service._check_many(
         rows,
         force=True,
@@ -1336,20 +1330,22 @@ def test_manual_time_budget_stops_with_links_left(
         deadline=time.monotonic() + 0.01,
     )
     assert partial is True
-    assert len(results) == 1
+    assert len(results) == 2
 
     service._state.record_result(
         acquired_at=acquired_at,
         attempted_at=acquired_at,
         success_at=datetime.now(UTC),
         checked=len(results),
-        updated=1,
+        updated=2,
         failed=0,
-        skipped=1,
+        skipped=2,
         partial=partial,
+        blocked=0,
     )
     body = client.get("/api/v1/integrations/competitors/status").json()
     assert body["last_partial"] is True
+    assert body["last_blocked"] == 0
     service._state.release(acquired_at=acquired_at, success=True)
 
 
@@ -1361,3 +1357,62 @@ def test_store_interval_scales_from_the_base_setting(monkeypatch: MonkeyPatch) -
     assert prices.store_interval_seconds("sofa") == pytest.approx(4.0)
     assert prices.store_interval_seconds("digifresh") == pytest.approx(4.0)
     assert prices.store_interval_seconds("other") == pytest.approx(3.0)
+
+
+def test_store_cooldown_skips_the_fetch_and_sets_blocked(
+    client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
+) -> None:
+    """A cooldown row written by one worker parks the store everywhere."""
+    from app.repositories.competitor import CompetitorRepository
+    from app.services.competitor import CompetitorService
+
+    first_id, _second_id = _seed_two_products_with_links(client)
+    listing = client.get(f"/api/v1/products/{first_id}/competitors").json()[0]
+    listing_id = listing["id"]
+    CompetitorRepository(db_session).set_store_cooldown(
+        "digikala", datetime.now(UTC) + timedelta(hours=1)
+    )
+    db_session.commit()
+
+    calls: list[str] = []
+
+    def unexpected_fetch(store: str, _url: str, **_kwargs: object) -> FetchedPrice:
+        calls.append(store)
+        return FetchedPrice(Decimal("27000000"), "IRR", True, datetime.now(UTC))
+
+    monkeypatch.setattr("app.services.competitor_check.fetch_competitor_price", unexpected_fetch)
+    result = CompetitorService(db_session).check(listing_id)
+    assert result.status == "blocked"
+    assert calls == []
+
+
+def test_triggered_store_block_is_persisted_for_other_workers(
+    client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
+) -> None:
+    """The call that sees 429/403 writes the shared cooldown row."""
+    from app.integrations import competitor_prices as prices
+    from app.repositories.competitor import CompetitorRepository
+    from app.services.competitor import CompetitorService
+
+    prices._host_blocked_until.clear()
+    prices._host_last_request.clear()
+    first_id, _second_id = _seed_two_products_with_links(client)
+    listing = client.get(f"/api/v1/products/{first_id}/competitors").json()[0]
+    listing_id = listing["id"]
+
+    def rate_limited(_store: str, _url: str, **_kwargs: object) -> FetchedPrice:
+        prices._mark_blocked("digikala")
+        raise PriceFetchError("blocked", "فروشگاه درخواست را محدود کرد (HTTP 429)")
+
+    monkeypatch.setattr("app.services.competitor_check.fetch_competitor_price", rate_limited)
+    try:
+        result = CompetitorService(db_session).check(listing_id)
+        assert result.status == "blocked"
+        db_session.expire_all()
+        until = CompetitorRepository(db_session).store_cooldown("digikala")
+        assert until is not None
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=UTC)
+        assert until > datetime.now(UTC) + timedelta(hours=5)
+    finally:
+        prices._host_blocked_until.clear()

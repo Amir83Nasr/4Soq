@@ -14,8 +14,15 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import object_session
 
-from app.integrations.competitor_prices import PriceFetchError, fetch_competitor_price
+from app.integrations.competitor_prices import (
+    STORE_BLOCK_SECONDS,
+    STORE_BLOCKED_MESSAGE,
+    PriceFetchError,
+    fetch_competitor_price,
+    store_is_blocked,
+)
 from app.models.competitor import CompetitorListing, CompetitorPriceObservation
+from app.repositories.competitor import CompetitorRepository
 
 
 def apply_competitor_check(
@@ -36,6 +43,20 @@ def apply_competitor_check(
     page cache so the user always sees a fresh price. ``client`` lets a store
     worker reuse one keep-alive connection pool for all of its links.
     """
+    session = object_session(row)
+    repo = CompetitorRepository(session) if session is not None else None
+    now_aware = now if now.tzinfo is not None else now.replace(tzinfo=UTC)
+    # The cooldown is shared through the database so a store parked by one
+    # API worker is parked for every worker, not just the one that saw 403/429.
+    cooldown = repo.store_cooldown(row.store) if repo is not None else None
+    if cooldown is not None:
+        if cooldown.tzinfo is None:
+            cooldown = cooldown.replace(tzinfo=UTC)
+        if cooldown > now_aware:
+            row.status = "blocked"
+            row.last_error = STORE_BLOCKED_MESSAGE
+            return False
+    was_blocked = store_is_blocked(row.store)
     try:
         # A DigiFresh URL prices one size per option. The size chosen in the
         # panel wins; without one, the catalog product name («12متری …»)
@@ -61,6 +82,10 @@ def apply_competitor_check(
         row.last_error = str(exc)[:500]
         if exc.status != "blocked":
             row.last_checked_at = now
+        elif not was_blocked and repo is not None and store_is_blocked(row.store):
+            # This call is the one that triggered the 403/429 park; persist it
+            # so the other workers (and a later run) see the same window.
+            repo.set_store_cooldown(row.store, now_aware + timedelta(seconds=STORE_BLOCK_SECONDS))
         return False
     row.last_checked_at = now
     observed_at = result.observed_at or now
@@ -95,7 +120,6 @@ def apply_competitor_check(
         # instead of flooding the table, while yesterday's row stays available
         # as the daily-change baseline. Only today's row is read, never the
         # whole (month/year-long) history.
-        session = object_session(row)
         existing = _today_observation(row, observed_at) if session is not None else None
         if existing is not None:
             existing.price = result.amount

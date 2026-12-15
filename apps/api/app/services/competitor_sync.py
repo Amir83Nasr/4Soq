@@ -21,6 +21,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 import httpx
 from sqlalchemy.orm import Session
@@ -38,15 +39,15 @@ LOCK_SECONDS = 30 * 60
 # How often a running refresh publishes progress and extends its lock. The
 # panel polls the status every 2s, so this is the freshest useful cadence.
 PROGRESS_FLUSH_SECONDS = 2.0
-# A manual press refreshes the oldest links first and stops when this budget is
-# spent, marking the run partial; the next press continues. This keeps the
-# button's duration predictable as the catalog grows. Scheduled runs are not
-# bounded: they skip fresh links and run in the background.
-MANUAL_TIME_BUDGET_SECONDS = 15 * 60
 # One worker per store group; the store set is small and fixed by the catalog
 # sections (digikala, technolife, sofa, digifresh). Spacing inside a
 # store still comes from its own politeness slot, so overlapping stores is safe.
 MAX_WORKERS = 4
+# Two in-flight requests per store keep the nominal rate when one page takes
+# longer than the store's slot; the slot still spaces request starts.
+WORKERS_PER_STORE = 2
+
+Outcome = Literal["success", "failed", "blocked"]
 
 
 class CompetitorSyncBusyError(Exception):
@@ -59,6 +60,7 @@ class CompetitorSyncResult:
     updated: int
     failed: int
     skipped: int
+    blocked: int = 0
 
 
 class _ProgressCounter:
@@ -68,15 +70,18 @@ class _ProgressCounter:
         self._done = 0
         self._updated = 0
         self._failed = 0
+        self._blocked = 0
         self._lock = threading.Lock()
 
-    def increment(self, ok: bool) -> None:
+    def increment(self, outcome: Outcome) -> None:
         with self._lock:
             self._done += 1
-            if ok:
+            if outcome == "success":
                 self._updated += 1
             else:
                 self._failed += 1
+            if outcome == "blocked":
+                self._blocked += 1
 
     @property
     def done(self) -> int:
@@ -92,6 +97,11 @@ class _ProgressCounter:
     def failed(self) -> int:
         with self._lock:
             return self._failed
+
+    @property
+    def blocked(self) -> int:
+        with self._lock:
+            return self._blocked
 
 
 def _last_success_sort_key(row: CompetitorListing) -> datetime:
@@ -159,8 +169,12 @@ class CompetitorSyncService:
             # Work through the most outdated links first, so a time-budget stop
             # (manual runs) still refreshes what the user most needs.
             active.sort(key=_last_success_sort_key)
-            deadline = time.monotonic() + MANUAL_TIME_BUDGET_SECONDS if force else None
-            self._progress(acquired_at, total=len(active), done=0, updated=0, failed=0)
+            deadline = (
+                time.monotonic() + get_settings().competitor_manual_budget_seconds
+                if force
+                else None
+            )
+            self._progress(acquired_at, total=len(active), done=0, updated=0, failed=0, blocked=0)
             results, partial = self._check_many(
                 active, force=force, acquired_at=acquired_at, deadline=deadline
             )
@@ -169,9 +183,10 @@ class CompetitorSyncService:
             raise
         result = CompetitorSyncResult(
             checked=len(results),
-            updated=sum(1 for ok in results.values() if ok),
-            failed=sum(1 for ok in results.values() if not ok),
+            updated=sum(1 for outcome in results.values() if outcome == "success"),
+            failed=sum(1 for outcome in results.values() if outcome != "success"),
             skipped=len(rows) - len(results),
+            blocked=sum(1 for outcome in results.values() if outcome == "blocked"),
         )
         finished_at = datetime.now(UTC)
         self._state.record_result(
@@ -183,13 +198,16 @@ class CompetitorSyncService:
             failed=result.failed,
             skipped=result.skipped,
             partial=partial,
+            blocked=result.blocked,
         )
         self._state.release(acquired_at=acquired_at, success=True)
         log.info(
-            "competitor bulk refresh ok: checked=%d updated=%d failed=%d skipped=%d partial=%s",
+            "competitor bulk refresh ok: checked=%d updated=%d failed=%d blocked=%d "
+            "skipped=%d partial=%s",
             result.checked,
             result.updated,
             result.failed,
+            result.blocked,
             result.skipped,
             partial,
         )
@@ -203,6 +221,7 @@ class CompetitorSyncService:
         done: int | None = None,
         updated: int | None = None,
         failed: int | None = None,
+        blocked: int | None = None,
     ) -> None:
         """Publish progress and keep the lock alive; warn when it was lost."""
         if not self._state.heartbeat(
@@ -212,6 +231,7 @@ class CompetitorSyncService:
             done=done,
             updated=updated,
             failed=failed,
+            blocked=blocked,
         ):
             log.warning("competitor bulk refresh lost its lock; finishing the current run")
 
@@ -222,14 +242,14 @@ class CompetitorSyncService:
         force: bool = False,
         acquired_at: datetime,
         deadline: float | None = None,
-    ) -> tuple[dict[int, bool], bool]:
-        """Refresh links with one worker per store.
+    ) -> tuple[dict[int, Outcome], bool]:
+        """Refresh links with up to two workers per store.
 
-        Every store owns its worker and processes its links sequentially, so
-        all stores run in parallel while the per-store politeness slot in
-        ``fetch_competitor_price`` still spaces requests within a store. A
-        slow or rate-limited store can never hold back a different store,
-        which is the dominant cost as the number of links grows.
+        Each store's queue is split round-robin across ``WORKERS_PER_STORE``
+        workers, so a page that takes longer than the store's slot does not
+        delay the next request's start. The slot reservation in
+        ``fetch_competitor_price`` still spaces starts, so the request rate is
+        unchanged. Stores and workers run in parallel.
 
         With no session factory (tests and direct callers) the check stays
         sequential on the caller's Session. With a factory, each group owns a
@@ -253,10 +273,18 @@ class CompetitorSyncService:
         by_store: dict[str, list[int]] = {}
         for row in rows:
             by_store.setdefault(row.store, []).append(row.id)
-        outcomes: dict[int, bool] = {}
+        tasks: list[tuple[str, list[int]]] = []
+        for store, listing_ids in by_store.items():
+            for offset in range(WORKERS_PER_STORE):
+                chunk = listing_ids[offset::WORKERS_PER_STORE]
+                if chunk:
+                    tasks.append((store, chunk))
+        outcomes: dict[int, Outcome] = {}
         progress = _ProgressCounter()
         stop = threading.Event()
-        with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(by_store))) as pool:
+        with ThreadPoolExecutor(
+            max_workers=min(MAX_WORKERS * WORKERS_PER_STORE, len(tasks))
+        ) as pool:
             futures = {
                 pool.submit(
                     self._check_store,
@@ -265,7 +293,7 @@ class CompetitorSyncService:
                     on_done=progress.increment,
                     stop=stop,
                 ): store
-                for store, listing_ids in by_store.items()
+                for store, listing_ids in tasks
             }
             pending = set(futures)
             # Wait in slices so the row publishes progress and extends its
@@ -282,6 +310,7 @@ class CompetitorSyncService:
                     done=progress.done,
                     updated=progress.updated,
                     failed=progress.failed,
+                    blocked=progress.blocked,
                 )
         return outcomes, stop.is_set() and len(outcomes) < len(rows)
 
@@ -290,25 +319,25 @@ class CompetitorSyncService:
         listing_ids: list[int],
         *,
         use_cache: bool = True,
-        on_done: Callable[[bool], None] | None = None,
+        on_done: Callable[[Outcome], None] | None = None,
         stop: threading.Event | None = None,
-    ) -> dict[int, bool]:
+    ) -> dict[int, Outcome]:
         factory = self._session_factory
         if factory is None:  # pragma: no cover — guarded by _check_many
             raise RuntimeError("session factory is required for concurrent checks")
-        results: dict[int, bool] = {}
-        # One Session and one keep-alive HTTP client per store group:
+        results: dict[int, Outcome] = {}
+        # One Session and one keep-alive HTTP client per chunk:
         # sequential use inside a single thread, isolated from every other
-        # store's transaction, and no new TLS handshake for every link.
+        # chunk's transaction, and no new TLS handshake for every link.
         with factory() as session, new_client() as client:
             for listing_id in listing_ids:
                 if stop is not None and stop.is_set():
                     break
-                ok = self._check_one(session, listing_id, use_cache=use_cache, client=client)
-                results[listing_id] = ok
+                outcome = self._check_one(session, listing_id, use_cache=use_cache, client=client)
+                results[listing_id] = outcome
                 session.commit()
                 if on_done is not None:
-                    on_done(ok)
+                    on_done(outcome)
         return results
 
     @staticmethod
@@ -318,14 +347,16 @@ class CompetitorSyncService:
         *,
         use_cache: bool = True,
         client: httpx.Client | None = None,
-    ) -> bool:
+    ) -> Outcome:
         repo = CompetitorRepository(session)
         row = repo.get(listing_id)
         if row is None or not row.is_active:
-            return False
+            return "failed"
         ok = _apply_check(row, datetime.now(UTC), use_cache=use_cache, client=client)
         repo.flush()
-        return ok
+        if ok:
+            return "success"
+        return "blocked" if row.status == "blocked" else "failed"
 
     def state(self) -> CompetitorSyncState:
         return self._state.get()
@@ -347,6 +378,16 @@ def _due(session: Session, *, interval_minutes: int) -> bool:
         if datetime.now(UTC) < last_attempt + timedelta(minutes=interval_minutes):
             return False
     return True
+
+
+def competitor_sync_due(
+    *,
+    session_factory: Callable[[], Session],
+    interval_minutes: int,
+) -> bool:
+    """Cheap check used by the scheduler before spawning the refresh thread."""
+    with session_factory() as session:
+        return _due(session, interval_minutes=interval_minutes)
 
 
 def run_scheduled_competitor_sync(
@@ -372,8 +413,10 @@ __all__ = [
     "LOCK_SECONDS",
     "MAX_WORKERS",
     "PROGRESS_FLUSH_SECONDS",
+    "WORKERS_PER_STORE",
     "CompetitorSyncBusyError",
     "CompetitorSyncResult",
     "CompetitorSyncService",
+    "competitor_sync_due",
     "run_scheduled_competitor_sync",
 ]

@@ -68,6 +68,7 @@ class CompetitorSyncStateRepository:
                 running_done=None,
                 running_updated=None,
                 running_failed=None,
+                running_blocked=None,
             )
             .execution_options(synchronize_session="fetch")
         )
@@ -87,6 +88,7 @@ class CompetitorSyncStateRepository:
         done: int | None = None,
         updated: int | None = None,
         failed: int | None = None,
+        blocked: int | None = None,
     ) -> bool:
         """Extend the lock and publish progress; False once the lock is lost."""
         values: dict[str, object] = {
@@ -100,6 +102,8 @@ class CompetitorSyncStateRepository:
             values["running_updated"] = updated
         if failed is not None:
             values["running_failed"] = failed
+        if blocked is not None:
+            values["running_blocked"] = blocked
         result = self._session.execute(
             update(CompetitorSyncState)
             .where(
@@ -120,6 +124,7 @@ class CompetitorSyncStateRepository:
             "running_done": None,
             "running_updated": None,
             "running_failed": None,
+            "running_blocked": None,
         }
         if not success:
             values["last_error"] = (error or "خطای نامشخص")[:500]
@@ -146,6 +151,7 @@ class CompetitorSyncStateRepository:
         failed: int,
         skipped: int,
         partial: bool = False,
+        blocked: int = 0,
     ) -> bool:
         result = self._session.execute(
             update(CompetitorSyncState)
@@ -162,6 +168,7 @@ class CompetitorSyncStateRepository:
                 last_failed=failed,
                 last_skipped=skipped,
                 last_partial=partial,
+                last_blocked=blocked,
             )
             .execution_options(synchronize_session="fetch")
         )

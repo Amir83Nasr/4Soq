@@ -449,6 +449,8 @@ export interface CompetitorSyncStatus {
   running_done: number | null
   running_updated: number | null
   running_failed: number | null
+  running_blocked: number | null
+  last_blocked: number
   last_partial: boolean
 }
 
