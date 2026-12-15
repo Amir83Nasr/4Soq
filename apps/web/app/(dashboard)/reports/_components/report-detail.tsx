@@ -1,12 +1,17 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Download } from "lucide-react"
+import { ChevronDown, Download } from "lucide-react"
 import { EmptyState, ErrorState } from "@workspace/ui/feedback/state"
 import { PageHeader } from "@workspace/ui/layout/page-header"
 import { Badge } from "@workspace/ui/primitives/badge"
 import { Button } from "@workspace/ui/primitives/button"
 import { Card, CardContent } from "@workspace/ui/primitives/card"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@workspace/ui/primitives/collapsible"
 import {
   Select,
   SelectContent,
@@ -104,17 +109,22 @@ function KpiCard({ label, value }: { label: string; value: React.ReactNode }) {
   )
 }
 
-/** One invoice header with its product lines — each invoice gets its own table. */
+/** One invoice header with its product lines — each invoice collapses independently and starts closed. */
 function InvoiceTable({ report }: { report: ReportOut }) {
   return (
     <div className="space-y-3">
       {report.invoices.map((invoice) => (
-        <div
+        <Collapsible
           key={invoice.id}
+          defaultOpen={false}
           className="overflow-hidden rounded-2xl border bg-card"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2.5 md:px-4">
+          <CollapsibleTrigger className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-start transition-colors hover:bg-muted/40 focus-visible:outline-1 focus-visible:outline-ring data-panel-open:border-b md:px-4">
             <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+              <ChevronDown
+                className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-data-panel-open/collapsible:rotate-180"
+                aria-hidden="true"
+              />
               <span className="font-semibold">
                 فاکتور{" "}
                 {invoice.number !== null ? (
@@ -140,46 +150,48 @@ function InvoiceTable({ report }: { report: ReportOut }) {
               ) : null}
             </div>
             <Price value={invoice.amount} className="text-sm font-semibold" />
-          </div>
-          {/* Fixed layout so every invoice card uses the same column widths. */}
-          {invoice.lines.length > 0 ? (
-            <Table
-              containerClassName="rounded-none border-0"
-              className="min-w-140 table-fixed"
-            >
-              <TableHeader>
-                <TableRow>
-                  <TableHead>کالا</TableHead>
-                  <TableHead className="w-28 text-center">کد کالا</TableHead>
-                  <TableHead className="w-20 text-center">تعداد</TableHead>
-                  <TableHead className="w-40 text-center">مبلغ</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {invoice.lines.map((line, index) => (
-                  <TableRow key={`${invoice.id}-${index}`}>
-                    <TableCell className="whitespace-normal">
-                      {line.name}
-                    </TableCell>
-                    <TableCell className="text-center text-xs">
-                      <span dir="ltr">{line.sku ?? "—"}</span>
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <PersianNumber value={line.quantity} />
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <Price value={line.amount} />
-                    </TableCell>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="transition-[height] duration-200 ease-out data-ending-style:h-0 data-starting-style:h-0 data-open:h-(--collapsible-panel-height)">
+            {/* Fixed layout so every invoice card uses the same column widths. */}
+            {invoice.lines.length > 0 ? (
+              <Table
+                containerClassName="rounded-none border-0"
+                className="min-w-140 table-fixed"
+              >
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>کالا</TableHead>
+                    <TableHead className="w-28 text-center">کد کالا</TableHead>
+                    <TableHead className="w-20 text-center">تعداد</TableHead>
+                    <TableHead className="w-40 text-center">مبلغ</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          ) : (
-            <p className="px-4 py-3 text-xs text-muted-foreground">
-              جزئیات اقلام این فاکتور در دسترس نیست.
-            </p>
-          )}
-        </div>
+                </TableHeader>
+                <TableBody>
+                  {invoice.lines.map((line, index) => (
+                    <TableRow key={`${invoice.id}-${index}`}>
+                      <TableCell className="whitespace-normal">
+                        {line.name}
+                      </TableCell>
+                      <TableCell className="text-center text-xs">
+                        <span dir="ltr">{line.sku ?? "—"}</span>
+                      </TableCell>
+                      <TableCell className="text-center">
+                        <PersianNumber value={line.quantity} />
+                      </TableCell>
+                      <TableCell className="text-center">
+                        <Price value={line.amount} />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            ) : (
+              <p className="px-4 py-3 text-xs text-muted-foreground">
+                جزئیات اقلام این فاکتور در دسترس نیست.
+              </p>
+            )}
+          </CollapsibleContent>
+        </Collapsible>
       ))}
     </div>
   )
