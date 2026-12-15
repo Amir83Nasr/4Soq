@@ -1,22 +1,32 @@
 "use client"
 
-import { api } from "@/lib/api"
+import { api, type DashboardAnalysisFilters } from "@/lib/api"
 import { StreamedAnalysisDialog } from "@/components/ai/streamed-analysis-dialog"
 
 /**
- * Owner/admin action: streams a server-built daily analysis of the dashboard.
- * The report is intentionally ephemeral (regenerated on demand); viewers never
- * see the action because generation spends provider tokens.
+ * Owner/admin action: opens the saved dashboard analysis or streams a fresh
+ * one on demand for the selected activity window. Viewers never see the
+ * action because generation spends provider tokens.
  */
-export function DashboardAIAnalysis({ canManage }: { canManage: boolean }) {
+export function DashboardAIAnalysis({
+  canManage,
+  filters,
+  periodLabel,
+}: {
+  canManage: boolean
+  filters: DashboardAnalysisFilters
+  periodLabel: string
+}) {
   if (!canManage) return null
   return (
     <StreamedAnalysisDialog
-      triggerLabel="تحلیل روزانه هوش مصنوعی"
-      title="تحلیل روزانه هوش مصنوعی"
-      description="فروش، خرید، موجودی، ترکیب دسته‌بندی‌ها و اختلاف قیمت رقبا در هفت روز گذشته. این تحلیل بر پایه داده همین لحظه است و جای تصمیم نهایی مدیر را نمی‌گیرد. · بازه: هفت روز گذشته"
+      key={[filters.period, filters.from_date, filters.to_date].join("|")}
+      triggerLabel="تحلیل با هوش مصنوعی"
+      title="تحلیل داشبورد"
+      description={`فروش، خرید، موجودی، ترکیب بخش‌ها و اختلاف قیمت رقبا در بازه ${periodLabel} همراه با مقایسه با دوره قبل. این تحلیل بر پایه داده لحظه تولید است و جای تصمیم نهایی مدیر را نمی‌گیرد.`}
+      loadSaved={() => api.dashboardAnalysisReport(filters)}
       start={(handlers, signal) =>
-        api.streamDashboardAnalysis(handlers, signal)
+        api.streamDashboardAnalysis(filters, handlers, signal)
       }
     />
   )

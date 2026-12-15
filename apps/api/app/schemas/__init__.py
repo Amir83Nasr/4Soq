@@ -5,6 +5,7 @@ from app.schemas.ai import (
     AISettingsOut,
     AITestIn,
     AITestOut,
+    AnalysisReportOut,
     ProductAnalysisReportOut,
 )
 from app.schemas.auth import LoginIn, LoginOut, MeOut
@@ -37,6 +38,7 @@ from app.schemas.dashboard import (
     CatalogSectionOut,
     CompetitorGapOut,
     DashboardActivityOut,
+    DashboardAnalysisIn,
     DashboardGroupOut,
     DashboardOverviewOut,
     DashboardSummaryOut,
@@ -68,6 +70,7 @@ from app.schemas.users import AssignableRole, UserCreateIn, UserOut, UserRole
 __all__ = [
     "AISettingsIn",
     "AISettingsOut",
+    "AnalysisReportOut",
     "ActivityCategoryOut",
     "ActivityPointOut",
     "ProductAnalysisReportOut",
@@ -86,6 +89,7 @@ __all__ = [
     "CategoryOut",
     "CompetitorGapOut",
     "DashboardActivityOut",
+    "DashboardAnalysisIn",
     "DashboardGroupOut",
     "DashboardOverviewOut",
     "DashboardSummaryOut",

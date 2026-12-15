@@ -4,15 +4,9 @@ import Link from "next/link"
 import { useEffect, useState } from "react"
 import { ShoppingCart, Truck, Wallet } from "lucide-react"
 
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@workspace/ui/primitives/select"
 import { Card, CardContent } from "@workspace/ui/primitives/card"
 import { Skeleton } from "@workspace/ui/primitives/skeleton"
+import { formatJalaliParts, toJalaliPartsUtc } from "@workspace/ui/lib/jalali"
 import { Price } from "@workspace/ui/persian/price"
 
 import {
@@ -21,21 +15,25 @@ import {
   api,
   type CardexPeriodKey,
   type DashboardActivity,
+  type DashboardAnalysisFilters,
   type DashboardOverview,
 } from "@/lib/api"
 import { leaveToLogin } from "@/lib/auth-navigation"
+import {
+  FALLBACK_PERIODS,
+  PeriodRangePicker,
+  type CustomRange,
+} from "@/components/reports/period-range-picker"
+import { DashboardAIAnalysis } from "./dashboard-ai-analysis"
 import { DashboardAlerts } from "./dashboard-alerts"
 import { DashboardCategoryChart } from "./dashboard-category-chart"
 import { DashboardTrendChart } from "./dashboard-trend-chart"
 
 const DEFAULT_PERIOD: CardexPeriodKey = "7_days"
 
-const FALLBACK_PERIODS: { key: CardexPeriodKey; label: string }[] = [
-  { key: "today", label: "امروز" },
-  { key: "3_days", label: "۳ روز گذشته" },
-  { key: "7_days", label: "۷ روز گذشته" },
-  { key: "30_days", label: "۳۰ روز گذشته" },
-]
+function isoDayToJalali(iso: string) {
+  return toJalaliPartsUtc(new Date(`${iso}T00:00:00Z`))
+}
 
 function KpiCard({
   icon,
@@ -75,21 +73,27 @@ function KpiCard({
 export function DashboardActivitySection({
   overview,
   threshold,
+  canManage,
 }: {
   overview: DashboardOverview
   threshold: number
+  canManage: boolean
 }) {
   const [period, setPeriod] = useState<CardexPeriodKey>(DEFAULT_PERIOD)
+  const [customRange, setCustomRange] = useState<CustomRange | null>(null)
   const [activity, setActivity] = useState<DashboardActivity | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    // The manual window is applied only after both ends are confirmed; until
+    // then the previous activity stays visible behind the picker.
+    if (period === "custom" && customRange === null) return
     let cancelled = false
     setLoading(true)
     setError(null)
     api
-      .dashboardActivity(period)
+      .dashboardActivity(period, customRange ?? undefined)
       .then((data) => {
         if (!cancelled) setActivity(data)
       })
@@ -109,14 +113,22 @@ export function DashboardActivitySection({
     return () => {
       cancelled = true
     }
-  }, [period])
+  }, [period, customRange])
 
   const periods = activity?.periods?.length
     ? activity.periods
     : FALLBACK_PERIODS
   const periodLabel =
-    periods.find((item) => item.key === period)?.label ?? "۷ روز گذشته"
+    period === "custom" && customRange
+      ? `${formatJalaliParts(isoDayToJalali(customRange.from))} تا ${formatJalaliParts(isoDayToJalali(customRange.to))}`
+      : (periods.find((item) => item.key === period)?.label ?? "۷ روز گذشته")
   const showActivity = activity !== null
+  const analysisFilters: DashboardAnalysisFilters = {
+    period,
+    from_date: period === "custom" ? customRange?.from : undefined,
+    to_date: period === "custom" ? customRange?.to : undefined,
+  }
+  const analysisReady = period !== "custom" || customRange !== null
 
   return (
     <section className="flex flex-col gap-4">
@@ -127,28 +139,27 @@ export function DashboardActivitySection({
             جمع عملکرد در بازه انتخابی و ترکیب فروش بخش‌ها
           </p>
         </div>
-        <Select
-          value={period}
-          onValueChange={(value) => setPeriod(value as CardexPeriodKey)}
-        >
-          <SelectTrigger
-            className="h-11 sm:h-8"
-            aria-label="بازه زمانی داشبورد"
-          >
-            <SelectValue>
-              {(value: string | null) =>
-                periods.find((item) => item.key === value)?.label ?? periodLabel
-              }
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent align="start">
-            {periods.map((item) => (
-              <SelectItem key={item.key} value={item.key}>
-                {item.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <div className="flex flex-wrap items-center gap-2">
+          <PeriodRangePicker
+            periods={periods}
+            period={period}
+            onPeriodChange={setPeriod}
+            customRange={customRange}
+            onCustomRangeChange={setCustomRange}
+            fallbackFrom={activity?.from_date ?? null}
+            fallbackTo={activity?.to_date ?? null}
+            defaultPeriod={DEFAULT_PERIOD}
+            ariaLabel="بازه زمانی داشبورد"
+            triggerClassName="h-11 w-full sm:h-8 sm:w-auto sm:min-w-40"
+          />
+          {analysisReady ? (
+            <DashboardAIAnalysis
+              canManage={canManage}
+              filters={analysisFilters}
+              periodLabel={periodLabel}
+            />
+          ) : null}
+        </div>
       </div>
 
       <div className="grid gap-2.5 sm:grid-cols-3">

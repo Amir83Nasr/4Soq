@@ -1,7 +1,7 @@
 """Dashboard aggregates — overview, competitor gaps, catalog breakdown, activity."""
 
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -406,8 +406,10 @@ class ActivityParsina:
 
     def __init__(self, today: str) -> None:
         self.today = today
+        self.params: list[dict[str, str]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.params.append(dict(request.url.params))
         if request.url.path.endswith("/Account"):
             return httpx.Response(200, json={"access_token": "token", "expires_in": 7200})
         if request.url.path.endswith("/SaleFactor"):
@@ -565,6 +567,72 @@ def test_dashboard_activity_zero_fills_short_windows(client: TestClient, session
     assert (report.series[0].sale, report.series[0].purchase) == (2000, 1000)
 
 
+def test_dashboard_activity_custom_range_uses_selected_window(
+    client: TestClient, session: Session
+) -> None:
+    _activity_products(session)
+    today = (datetime.now(UTC) + TEHRAN_OFFSET).date()
+    start, end = today - timedelta(days=19), today
+    fake = ActivityParsina(_jalali(today))
+    service = DashboardActivityService(
+        session,
+        settings=ACTIVITY_SETTINGS,
+        transport=httpx.MockTransport(fake),
+    )
+
+    report = service.get(period="custom", from_date=start, to_date=end)
+
+    assert report.period == "custom"
+    assert (report.from_date, report.to_date) == (start, end)
+    assert [p.key for p in report.periods] == ["today", "3_days", "7_days", "30_days"]
+    assert len(report.series) == 20
+    assert report.sale_total == 2000
+    assert any(
+        params.get("fromDate") == _jalali(start) and params.get("toDate") == _jalali(end)
+        for params in fake.params
+    )
+
+
+def test_dashboard_activity_custom_range_validation(client: TestClient) -> None:
+    login(client)
+    missing = client.get("/api/v1/dashboard/activity", params={"period": "custom"})
+    assert missing.status_code == 422
+
+    reversed_range = client.get(
+        "/api/v1/dashboard/activity",
+        params={
+            "period": "custom",
+            "from_date": "2026-01-20",
+            "to_date": "2026-01-01",
+        },
+    )
+    assert reversed_range.status_code == 422
+
+    too_long = client.get(
+        "/api/v1/dashboard/activity",
+        params={
+            "period": "custom",
+            "from_date": "2025-01-01",
+            "to_date": "2025-12-31",
+        },
+    )
+    assert too_long.status_code == 422
+
+    valid = client.get(
+        "/api/v1/dashboard/activity",
+        params={
+            "period": "custom",
+            "from_date": "2026-01-01",
+            "to_date": "2026-01-10",
+        },
+    )
+    assert valid.status_code == 200, valid.text
+    body = valid.json()
+    assert body["period"] == "custom"
+    assert (body["from_date"], body["to_date"]) == ("2026-01-01", "2026-01-10")
+    assert len(body["series"]) == 10
+
+
 def test_dashboard_activity_simulation_fills_every_day(
     client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -582,6 +650,7 @@ def test_dashboard_activity_simulation_fills_every_day(
 
 
 DASHBOARD_ANALYSIS_URL = "/api/v1/ai/dashboard/analysis"
+DASHBOARD_ANALYSIS_REPORT_URL = "/api/v1/ai/dashboard/analysis/report"
 
 
 def test_dashboard_analysis_requires_a_management_account(client: TestClient) -> None:
@@ -601,6 +670,20 @@ def test_dashboard_analysis_requires_a_management_account(client: TestClient) ->
     assert client.post(DASHBOARD_ANALYSIS_URL).status_code == 503
 
 
+def test_dashboard_analysis_report_access(client: TestClient) -> None:
+    assert client.get(DASHBOARD_ANALYSIS_REPORT_URL).status_code == 401
+
+    login(client)
+    created = client.post(
+        "/api/v1/users",
+        json={"username": "dashboard-reader", "password": "viewer-pass-123", "role": "viewer"},
+    )
+    assert created.status_code == 201, created.text
+    login_as(client, "dashboard-reader", "viewer-pass-123")
+    # The role guard passes and no report is saved yet.
+    assert client.get(DASHBOARD_ANALYSIS_REPORT_URL).status_code == 404
+
+
 def test_dashboard_analysis_streams_server_built_context(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -617,23 +700,48 @@ def test_dashboard_analysis_streams_server_built_context(
     )
     assert saved.status_code == 200, saved.text
     captured: dict[str, str] = {}
+    chunks = ["تحلیل ", "روزانه"]
 
     def fake_stream(_self: object, messages: list[dict[str, str]]) -> AIStream:
         captured["content"] = messages[0]["content"]
-        return AIStream(model="test-model", chunks=iter(["تحلیل ", "روزانه"]))
+        return AIStream(model="test-model", chunks=iter(chunks))
 
     monkeypatch.setattr("app.services.ai.AIService.stream", fake_stream)
 
+    assert client.get(DASHBOARD_ANALYSIS_REPORT_URL).status_code == 404
     response = client.post(DASHBOARD_ANALYSIS_URL)
 
     assert response.status_code == 200, response.text
     assert "event: delta" in response.text
     assert "event: done" in response.text
+    assert '"generated_at"' in response.text
     # The client sends no prompt; the route attaches its own aggregate context.
     assert "این بخش فقط داده است" in captured["content"]
     assert '"catalog"' in captured["content"]
     assert '"activity"' in captured["content"]
     assert '"currency": "Toman"' in captured["content"]
+
+    saved_report = client.get(DASHBOARD_ANALYSIS_REPORT_URL)
+    assert saved_report.status_code == 200, saved_report.text
+    body = saved_report.json()
+    assert body["content"] == "تحلیل روزانه"
+    assert body["model_id"] == "test-model"
+    assert body["generated_at"]
+
+    # Regenerating replaces the saved dashboard report.
+    chunks[:] = ["نسخه", " تازه"]
+    assert client.post(DASHBOARD_ANALYSIS_URL).status_code == 200
+    replaced = client.get(DASHBOARD_ANALYSIS_REPORT_URL)
+    assert replaced.status_code == 200
+    assert replaced.json()["content"] == "نسخه تازه"
+
+    # Each dashboard window keeps its own saved report.
+    chunks[:] = ["تحلیل ", "سی روزه"]
+    assert client.post(DASHBOARD_ANALYSIS_URL, json={"period": "30_days"}).status_code == 200
+    assert client.get(DASHBOARD_ANALYSIS_REPORT_URL).json()["content"] == "نسخه تازه"
+    other = client.get(DASHBOARD_ANALYSIS_REPORT_URL, params={"period": "30_days"})
+    assert other.status_code == 200
+    assert other.json()["content"] == "تحلیل سی روزه"
 
 
 def test_dashboard_summary_matches_individual_endpoints(client: TestClient) -> None:
@@ -645,3 +753,80 @@ def test_dashboard_summary_matches_individual_endpoints(client: TestClient) -> N
     assert summary["overview"] == overview
     assert summary["gaps"] == gaps
     assert summary["catalog"] == catalog
+
+
+def test_dashboard_analysis_context_includes_comparison_sections_and_alerts(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.dashboard_analysis import DashboardAnalysisService
+
+    _activity_products(session)
+    monkeypatch.setattr(
+        "app.services.dashboard_activity.get_settings",
+        lambda: SimpleNamespace(app_env="development", resolved_fixture_dir=None),
+    )
+    monkeypatch.setattr(
+        "app.services.dashboard_analysis.get_settings",
+        lambda: SimpleNamespace(app_env="development", resolved_fixture_dir=None),
+    )
+
+    context = DashboardAnalysisService(session).build(period="7_days")
+
+    assert context["context_version"] == 2
+    assert context["activity"]["configured"] is True
+    assert len(context["activity"]["daily"]) == 7
+    assert context["activity"]["net_cash_toman"] == (
+        context["activity"]["sale_total"] - context["activity"]["purchase_total"]
+    )
+    assert len(context["activity"]["categories"]) == 4
+    comparison = context["comparison"]
+    assert comparison["available"] is True
+    assert comparison["previous_sale_total"] > 0
+    assert comparison["previous_purchase_total"] > 0
+    assert comparison["sale_change_percent"] is not None
+    assert comparison["purchase_change_percent"] is not None
+    assert comparison["reason"] is None
+
+    catalog = context["catalog"]
+    assert catalog["total"] == 2
+    assert catalog["low_stock"] == 2
+    assert catalog["stock_value"] == 300
+    assert [section["section"] for section in catalog["sections"]] == [
+        "لوازم خانگی",
+        "فرش",
+    ]
+    assert [row["name"] for row in catalog["low_stock_products"]] == ["یخچال", "فرش"]
+    assert catalog["out_of_stock_products"] == []
+    assert "شبیه‌سازی‌شده" in " ".join(context["data_quality"]["notes"])
+
+
+def test_dashboard_analysis_custom_window_uses_selected_range(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.dashboard_analysis import DashboardAnalysisService
+
+    _activity_products(session)
+    monkeypatch.setattr(
+        "app.services.dashboard_activity.get_settings",
+        lambda: SimpleNamespace(app_env="development", resolved_fixture_dir=None),
+    )
+    monkeypatch.setattr(
+        "app.services.dashboard_analysis.get_settings",
+        lambda: SimpleNamespace(app_env="development", resolved_fixture_dir=None),
+    )
+
+    context = DashboardAnalysisService(session).build(
+        period="custom",
+        from_date=date(2026, 11, 1),
+        to_date=date(2026, 11, 10),
+    )
+
+    period = context["activity"]["period"]
+    assert period["from"] == "1405/08/10"
+    assert period["to"] == "1405/08/19"
+    assert period["days"] == 10
+    assert period["label"] == "بازه دلخواه"
+    assert len(context["activity"]["daily"]) == 10
+    previous = context["comparison"]["previous_period"]
+    assert previous["days"] == 10
+    assert previous["to"] == "1405/08/09"

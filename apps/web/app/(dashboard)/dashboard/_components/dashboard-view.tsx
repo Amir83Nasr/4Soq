@@ -22,7 +22,6 @@ import { leaveToLogin } from "@/lib/auth-navigation"
 import { DEFAULT_LOW_STOCK_THRESHOLD } from "@/lib/inventory"
 import { useSession } from "@/components/auth/session-provider"
 import { DashboardActivitySection } from "./dashboard-activity"
-import { DashboardAIAnalysis } from "./dashboard-ai-analysis"
 import { CatalogBreakdown } from "./dashboard-catalog"
 import { DashboardKpis } from "./dashboard-kpis"
 import { SyncStatusCards } from "./dashboard-sync-cards"
@@ -112,7 +111,6 @@ export function DashboardView() {
       <PageHeader
         title="داشبورد"
         subtitle="نمای لحظه‌ای فروش، خرید و موجودی فروشگاه"
-        actions={<DashboardAIAnalysis canManage={canManage} />}
       />
       {error ? (
         <ErrorState
@@ -147,7 +145,11 @@ export function DashboardView() {
         />
       ) : (
         <div className="flex flex-col gap-6">
-          <DashboardActivitySection overview={overview} threshold={threshold} />
+          <DashboardActivitySection
+            overview={overview}
+            threshold={threshold}
+            canManage={canManage}
+          />
           <section className="flex flex-col gap-4">
             <div>
               <h2 className="text-lg font-semibold">وضعیت فروشگاه</h2>

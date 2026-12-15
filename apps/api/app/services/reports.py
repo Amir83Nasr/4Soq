@@ -13,7 +13,7 @@ every other environment reads the live API.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
 from app.core.config import ParsinaSettings, get_parsina_settings, get_settings
@@ -240,6 +240,61 @@ class ReportService:
 
     # ── SOURCES ──────────────────────────────────────────────
 
+    def _effective_settings(self) -> ParsinaSettings:
+        if self._settings is not None or self._transport is not None:
+            return self._settings or get_parsina_settings()
+        return resolve_parsina_settings(self._session).settings
+
+    def header_totals(
+        self,
+        *,
+        kind: ReportKind,
+        from_date: date,
+        to_date: date,
+        sale_type_id: int | None = None,
+    ) -> tuple[bool, int | None, int | None]:
+        """Header-only totals for one window: (configured, amount, invoice count).
+
+        Used for the AI previous-period comparison: one invoice-list request,
+        no detail scan. `None` totals mean the list was unavailable.
+        """
+        app_settings = get_settings()
+        if app_settings.app_env == "development" or app_settings.resolved_fixture_dir is not None:
+            window = CardexPeriod(
+                key="custom",
+                label="بازه مقایسه",
+                from_date=from_date,
+                to_date=to_date,
+            )
+            _, invoices, _ = self._invoices(
+                kind=kind,
+                window=window,
+                titles={},
+                sale_type_id=sale_type_id,
+            )
+            return True, sum(invoice.amount for invoice in invoices), len(invoices)
+
+        settings = self._effective_settings()
+        if not settings.is_configured:
+            return False, None, None
+        try:
+            with ParsinaClient(settings, transport=self._transport) as client:
+                headers = client.invoices(
+                    kind=kind,
+                    from_date=jalali_date(from_date),
+                    to_date=jalali_date(to_date),
+                )
+        except ParsinaError:
+            log.warning("report %s comparison invoice list unavailable", kind)
+            return True, None, None
+        active = [header for header in headers if field(header, "IsCancel") is not True]
+        if sale_type_id is not None:
+            active = [
+                header for header in active if integer(field(header, "SaleTypeId")) == sale_type_id
+            ]
+        amount = sum(toman_from_rial(field(header, "NetTotal")) for header in active)
+        return True, amount, len(active)
+
     def _invoices(
         self,
         *,
@@ -265,10 +320,7 @@ class ReportService:
                 invoices = [row for row in invoices if row.sale_type_id == sale_type_id]
             return True, invoices, False
 
-        if self._settings is not None or self._transport is not None:
-            settings = self._settings or get_parsina_settings()
-        else:
-            settings = resolve_parsina_settings(self._session).settings
+        settings = self._effective_settings()
         if not settings.is_configured:
             return False, [], False
 
@@ -454,6 +506,66 @@ class ReportService:
         ]
 
 
+def _percent_change(current: float, previous: float) -> float | None:
+    if previous <= 0:
+        return None
+    return round((current - previous) / previous * 100, 1)
+
+
+def _share_percent(amount: int, total: int) -> float:
+    return round(amount / total * 100, 1) if total > 0 else 0.0
+
+
+def _report_trend(
+    invoices: list[ReportInvoiceOut], *, from_date: date, to_date: date
+) -> dict[str, object]:
+    """Bounded trend: zero-filled days for short windows, weeks for long ones."""
+    days = (to_date - from_date).days + 1
+    if days <= 31:
+        by_day: dict[date, list[int]] = {}
+        for invoice in invoices:
+            if invoice.date is None or invoice.date < from_date or invoice.date > to_date:
+                continue
+            bucket = by_day.setdefault(invoice.date, [0, 0])
+            bucket[0] += invoice.amount
+            bucket[1] += 1
+        points: list[dict[str, object]] = []
+        day = from_date
+        while day <= to_date:
+            amount, count = by_day.get(day, [0, 0])
+            points.append(
+                {
+                    "date": jalali_date(day),
+                    "amount": amount,
+                    "invoice_count": count,
+                }
+            )
+            day += timedelta(days=1)
+        return {"granularity": "day", "points": points}
+
+    weekly: list[dict[str, object]] = []
+    start = from_date
+    while start <= to_date:
+        end = min(start + timedelta(days=6), to_date)
+        amount = 0
+        count = 0
+        for invoice in invoices:
+            if invoice.date is None or invoice.date < start or invoice.date > end:
+                continue
+            amount += invoice.amount
+            count += 1
+        weekly.append(
+            {
+                "from": jalali_date(start),
+                "to": jalali_date(end),
+                "amount": amount,
+                "invoice_count": count,
+            }
+        )
+        start = end + timedelta(days=1)
+    return {"granularity": "week", "points": weekly}
+
+
 class ReportAnalysisService:
     """Bounded, privacy-safe context for the report AI analysis."""
 
@@ -468,6 +580,7 @@ class ReportAnalysisService:
         from_date: date | None = None,
         to_date: date | None = None,
         sale_type_id: int | None = None,
+        top_group: TopGroup | None = None,
         q: str = "",
     ) -> dict[str, Any]:
         # The analysis needs the product lines, which only the invoice view
@@ -478,27 +591,133 @@ class ReportAnalysisService:
             from_date=from_date,
             to_date=to_date,
             sale_type_id=sale_type_id,
+            top_group=top_group,
             q=q,
             view="invoice",
         )
         products = aggregate_products(report.invoices)
-        sale_totals: dict[str, int] = {}
+        totals = report.totals
+        days = (report.to_date - report.from_date).days + 1
+
+        model_totals: dict[str, int] = {}
+        model_invoices: dict[str, int] = {}
         for invoice in report.invoices:
-            title = invoice.sale_type_title or "نامشخص"
-            sale_totals[title] = sale_totals.get(title, 0) + invoice.amount
+            title = invoice.sale_type_title or UNKNOWN_MODEL
+            model_totals[title] = model_totals.get(title, 0) + invoice.amount
+            model_invoices[title] = model_invoices.get(title, 0) + 1
+        models = [
+            {
+                "title": title,
+                "amount": amount,
+                "invoice_count": model_invoices[title],
+                "share_percent": _share_percent(amount, totals.amount),
+            }
+            for title, amount in sorted(model_totals.items(), key=lambda item: (-item[1], item[0]))
+        ]
+
+        category_totals: dict[str, int] = {}
+        breakdown_total = 0
+        for row in report.breakdown:
+            category_totals[row.category] = category_totals.get(row.category, 0) + row.amount
+            breakdown_total += row.amount
+        categories = [
+            {
+                "category": category,
+                "amount": amount,
+                "share_percent": _share_percent(amount, breakdown_total),
+            }
+            for category, amount in sorted(
+                category_totals.items(), key=lambda item: (-item[1], item[0])
+            )
+        ]
+        breakdown_cells = [
+            {
+                "category": row.category,
+                "model": row.model,
+                "amount": row.amount,
+                "share_percent": _share_percent(row.amount, breakdown_total),
+            }
+            for row in sorted(report.breakdown, key=lambda item: -item.amount)[:15]
+        ]
+
+        current_days = days
+        previous_to = report.from_date - timedelta(days=1)
+        previous_from = previous_to - timedelta(days=current_days - 1)
+        comparison: dict[str, Any] = {
+            "available": False,
+            "previous_period": {
+                "from": jalali_date(previous_from),
+                "to": jalali_date(previous_to),
+            },
+            "previous_amount": None,
+            "previous_invoice_count": None,
+            "amount_change_percent": None,
+            "invoice_count_change_percent": None,
+            "reason": None,
+        }
+        previous_amount: int | None = None
+        if top_group is not None or q.strip():
+            comparison["reason"] = (
+                "مقایسه با دوره قبل برای گزارش‌های فیلترشده با دسته‌بندی یا جست‌وجو ممکن نیست."
+            )
+        elif not report.configured:
+            comparison["reason"] = "اتصال پارسینا تنظیم نشده است؛ مقایسه با دوره قبل ممکن نیست."
+        else:
+            configured_previous, previous_amount, previous_count = self._reports.header_totals(
+                kind=kind,
+                from_date=previous_from,
+                to_date=previous_to,
+                sale_type_id=sale_type_id,
+            )
+            if not configured_previous or previous_amount is None or previous_count is None:
+                comparison["reason"] = "داده دوره قبل در دسترس نیست؛ مقایسه ممکن نیست."
+            else:
+                comparison.update(
+                    {
+                        "available": True,
+                        "previous_amount": previous_amount,
+                        "previous_invoice_count": previous_count,
+                        "amount_change_percent": _percent_change(totals.amount, previous_amount),
+                        "invoice_count_change_percent": _percent_change(
+                            totals.invoice_count, previous_count
+                        ),
+                    }
+                )
+
+        notes: list[str] = []
+        if not report.configured:
+            notes.append("اتصال پارسینا تنظیم نشده است؛ داده‌ای برای تحلیل در دسترس نیست.")
+        if report.partial:
+            notes.append(
+                "اسکن جزئیات فاکتورها به سقف ۲۰۰ فاکتور رسید؛ محصولات، دسته‌بندی‌ها و "
+                "مدل‌ها ممکن است کامل نباشند."
+            )
+        if report.configured and report.invoices and not report.breakdown:
+            notes.append("جزئیات اقلام فاکتورها در دسترس نیست؛ تفکیک دسته‌بندی و مدل ممکن نیست.")
+        if comparison["reason"]:
+            notes.append(str(comparison["reason"]))
+        elif previous_amount == 0:
+            notes.append("در دوره قبل مبلغی ثبت نشده است؛ درصد تغییر مبلغ قابل محاسبه نیست.")
+        app_settings = get_settings()
+        if app_settings.app_env == "development" or app_settings.resolved_fixture_dir is not None:
+            notes.append("داده گزارش شبیه‌سازی‌شده است و ممکن است نمایشی باشد.")
+
         sale_type_title = next(
             (option.title for option in report.sale_types if option.id == sale_type_id),
             None,
         )
+        top_products = products[:10]
+        top_product_share = sum(product.share_percent for product in top_products)
         return {
-            "context_version": 1,
-            "generated_at": datetime.now(UTC).isoformat(),
+            "context_version": 2,
+            "generated_at": jalali_date((datetime.now(UTC) + TEHRAN_OFFSET).date()),
             "report": {
                 "kind": kind,
                 "label": "گزارش فروش" if kind == "sale" else "گزارش خرید",
                 "period": {
                     "from": jalali_date(report.from_date),
                     "to": jalali_date(report.to_date),
+                    "days": days,
                     "label": next(
                         (item.label for item in report.periods if item.key == report.period),
                         report.period,
@@ -509,32 +728,51 @@ class ReportAnalysisService:
             },
             "filters": {
                 "sale_type": sale_type_title,
+                "top_group": top_group,
                 "query": q.strip() or None,
             },
             "totals": {
-                "amount": report.totals.amount,
-                "quantity": report.totals.quantity,
-                "invoice_count": report.totals.invoice_count,
-                "product_count": report.totals.product_count,
+                "amount": totals.amount,
+                "quantity": round(totals.quantity, 3),
+                "invoice_count": totals.invoice_count,
+                "product_count": totals.product_count,
+                "average_invoice": (
+                    round(totals.amount / totals.invoice_count)
+                    if totals.invoice_count > 0
+                    else None
+                ),
+                "average_per_day": round(totals.amount / days) if days > 0 else None,
             },
-            "sale_types": [
-                {"title": title, "amount": amount}
-                for title, amount in sorted(
-                    sale_totals.items(), key=lambda item: item[1], reverse=True
-                )
-            ],
+            "comparison": comparison,
+            "models": models,
+            "categories": categories,
+            "breakdown_cells": breakdown_cells,
             "top_products": [
                 {
                     "name": product.name,
                     "sku": product.sku,
                     "quantity": product.quantity,
                     "amount": product.amount,
+                    "invoice_count": product.invoice_count,
                     "share_percent": product.share_percent,
                 }
-                for product in products[:10]
+                for product in top_products
             ],
+            "product_concentration": {
+                "product_count": totals.product_count,
+                "top_1_share_percent": round(products[0].share_percent if products else 0.0, 1),
+                "top_5_share_percent": round(
+                    sum(product.share_percent for product in products[:5]), 1
+                ),
+                "top_10_share_percent": round(top_product_share, 1),
+            },
+            "trend": _report_trend(
+                report.invoices, from_date=report.from_date, to_date=report.to_date
+            ),
             "data_quality": {
                 "currency": "Toman",
                 "detail_scan_partial": report.partial,
+                "comparison_available": bool(comparison["available"]),
+                "notes": notes,
             },
         }

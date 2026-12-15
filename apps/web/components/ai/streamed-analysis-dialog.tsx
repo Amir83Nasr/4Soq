@@ -1,13 +1,13 @@
 "use client"
 
 import Link from "next/link"
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Copy, RefreshCw, Sparkles, Square } from "lucide-react"
 
 import { Button } from "@workspace/ui/primitives/button"
 import { Spinner } from "@workspace/ui/primitives/spinner"
 import { toast } from "@workspace/ui/primitives/sonner"
-import { formatPersianDate } from "@workspace/ui/lib/date"
+import { formatPersianDateTime } from "@workspace/ui/lib/date"
 import { formatPersianNumber } from "@workspace/ui/lib/number"
 import {
   ResponsiveDialog,
@@ -18,7 +18,13 @@ import {
   ResponsiveDialogTitle,
 } from "@workspace/ui/primitives/responsive-dialog"
 
-import { type AIStreamDone, type AIStreamHandlers } from "@/lib/api"
+import {
+  ApiRequestError,
+  type AIStreamDone,
+  type AIStreamHandlers,
+  type AnalysisReport,
+} from "@/lib/api"
+import { copyTextToClipboard } from "@/lib/clipboard"
 
 const GENERATE_ERROR = "تحلیل انجام نشد. دوباره تلاش کنید."
 
@@ -26,28 +32,46 @@ type Phase = "idle" | "reading" | "writing"
 
 /**
  * Shared owner/admin dialog for one streamed, server-built AI analysis.
- * The caller supplies the stream starter; the backend owns the context, so a
- * page never sends a prompt or raw data.
+ * The caller supplies the saved-report reader and stream starter; the backend
+ * owns the context, so a page never sends a prompt or raw data. Opening loads
+ * the saved report for this context, and only an explicit regenerate starts a
+ * new model call.
  */
 export function StreamedAnalysisDialog({
   triggerLabel,
   title,
   description,
+  loadSaved,
   start,
 }: {
   triggerLabel: string
   title: string
   description: React.ReactNode
+  /** Last complete report for this context; rejects with 404 when none exists. */
+  loadSaved: () => Promise<AnalysisReport>
   start: (handlers: AIStreamHandlers, signal: AbortSignal) => Promise<void>
 }) {
   const [open, setOpen] = useState(false)
   const [report, setReport] = useState("")
+  const [saved, setSaved] = useState<AnalysisReport | null>(null)
   const [done, setDone] = useState<AIStreamDone | null>(null)
   const [generatedAt, setGeneratedAt] = useState<Date | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [phase, setPhase] = useState<Phase>("idle")
+  const [loadingSaved, setLoadingSaved] = useState(false)
   const controllerRef = useRef<AbortController | null>(null)
+  const openRef = useRef(false)
+  const loadedRef = useRef(false)
+  const loadSeqRef = useRef(0)
   const busy = phase !== "idle"
+
+  useEffect(() => {
+    return () => {
+      openRef.current = false
+      loadSeqRef.current += 1
+      controllerRef.current?.abort()
+    }
+  }, [])
 
   async function run() {
     if (busy) return
@@ -67,13 +91,19 @@ export function StreamedAnalysisDialog({
             // only when the new reply starts arriving.
             if (firstChunk) {
               firstChunk = false
+              setSaved(null)
               setGeneratedAt(startedAt)
               setReport(chunk)
               return
             }
             setReport((previous) => previous + chunk)
           },
-          onDone: setDone,
+          onDone: (result) => {
+            setDone(result)
+            setGeneratedAt(
+              result.generated_at ? new Date(result.generated_at) : new Date()
+            )
+          },
         },
         controller.signal
       )
@@ -86,15 +116,46 @@ export function StreamedAnalysisDialog({
     }
   }
 
+  async function loadInitialReport() {
+    const seq = ++loadSeqRef.current
+    setLoadingSaved(true)
+    setError(null)
+    try {
+      const savedReport = await loadSaved()
+      if (seq !== loadSeqRef.current) return
+      loadedRef.current = true
+      setSaved(savedReport)
+      setReport(savedReport.content)
+      setGeneratedAt(new Date(savedReport.generated_at))
+      setDone(null)
+      setLoadingSaved(false)
+    } catch (err) {
+      if (seq !== loadSeqRef.current) return
+      setLoadingSaved(false)
+      if (err instanceof ApiRequestError && err.status === 404) {
+        loadedRef.current = true
+        if (openRef.current) void run()
+        return
+      }
+      setError(err instanceof Error ? err.message : GENERATE_ERROR)
+    }
+  }
+
   function handleOpenChange(next: boolean) {
     if (!next) {
       controllerRef.current?.abort()
+      openRef.current = false
       setOpen(false)
       return
     }
+    openRef.current = true
     setOpen(true)
-    // One click starts the analysis; reopening keeps the previous text.
-    if (report === "" && !busy) void run()
+    if (!loadedRef.current) {
+      if (!loadingSaved && !busy) void loadInitialReport()
+      return
+    }
+    // A previous open closed before generation started; start it now.
+    if (report === "" && error === null && !busy && !loadingSaved) void run()
   }
 
   function stop() {
@@ -103,7 +164,7 @@ export function StreamedAnalysisDialog({
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(report)
+      await copyTextToClipboard(report)
       toast.success("تحلیل کپی شد.")
     } catch {
       toast.error("کپی تحلیل انجام نشد.")
@@ -131,13 +192,23 @@ export function StreamedAnalysisDialog({
             <ResponsiveDialogDescription>
               {description}
               <span className="mt-1 block text-xs">
-                تاریخ تحلیل:{" "}
-                {generatedAt ? formatPersianDate(generatedAt) : "—"}
+                تاریخ و ساعت تحلیل:{" "}
+                {generatedAt ? formatPersianDateTime(generatedAt) : "—"}
               </span>
             </ResponsiveDialogDescription>
           </ResponsiveDialogHeader>
 
           <div className="max-h-[65vh] min-h-24 overflow-y-auto rounded-2xl border border-border/70 bg-muted/20 p-3">
+            {loadingSaved ? (
+              <p
+                role="status"
+                className="flex items-center gap-2 text-xs text-muted-foreground"
+              >
+                <Spinner active />
+                در حال بارگذاری گزارش ذخیره‌شده…
+              </p>
+            ) : null}
+
             {busy ? (
               <p
                 role="status"
@@ -183,9 +254,9 @@ export function StreamedAnalysisDialog({
               </div>
             ) : null}
 
-            {!busy && report === "" && error === null ? (
+            {!loadingSaved && !busy && report === "" && error === null ? (
               <p className="text-xs text-muted-foreground">
-                در حال آماده‌سازی تحلیل…
+                تحلیلی برای نمایش وجود ندارد.
               </p>
             ) : null}
           </div>
@@ -194,10 +265,14 @@ export function StreamedAnalysisDialog({
             <p className="text-[11px] leading-5 text-muted-foreground">
               {done
                 ? `${done.model} · ${formatPersianNumber(done.latency_ms)} میلی‌ثانیه`
-                : "تولید تحلیل ممکن است تا یک دقیقه طول بکشد."}
+                : saved
+                  ? `ذخیره‌شده · ${saved.model_id}`
+                  : loadingSaved
+                    ? "در حال خواندن گزارش ذخیره‌شده…"
+                    : "تولید تحلیل ممکن است تا یک دقیقه طول بکشد."}
             </p>
             <div className="flex items-center gap-2">
-              {busy ? (
+              {loadingSaved ? null : busy ? (
                 <Button
                   type="button"
                   variant="ghost"

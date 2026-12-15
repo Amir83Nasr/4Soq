@@ -1,8 +1,8 @@
 """Dashboard handler — aggregate reads for the dashboard page."""
 
-from typing import Literal
+from datetime import date
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_db_readonly, require_user
@@ -16,10 +16,9 @@ from app.schemas import (
     DashboardSummaryOut,
 )
 from app.services import DashboardActivityService, DashboardService
+from app.services.cardex import CardexRangeError
 
 router = APIRouter(tags=["Dashboard"], responses={401: UNAUTHORIZED})
-
-ActivityPeriod = Literal["today", "3_days", "7_days", "30_days"]
 
 
 @router.get(
@@ -80,18 +79,39 @@ def dashboard_catalog_breakdown(
     summary="Sale/purchase activity",
     description=(
         "Sale and purchase totals, a zero-filled daily trend, and the sale share "
-        "of each catalog section for the selected window. Amounts are integer Toman."
+        "of each catalog section for the selected window. `period` is one of "
+        "`today`, `3_days`, `7_days`, or `30_days`, or `custom` with `from_date` "
+        "and `to_date` (ISO, inclusive, at most 90 days). Amounts are integer Toman."
     ),
     responses={422: VALIDATION_ERROR},
 )
 def dashboard_activity(
-    period: ActivityPeriod = Query(  # noqa: B008
-        default="7_days", description="`today`, `3_days`, `7_days`, or `30_days`."
+    period: str = Query(  # noqa: B008
+        default="7_days",
+        pattern="^(today|3_days|7_days|30_days|custom)$",
+    ),
+    from_date: date | None = Query(  # noqa: B008
+        default=None,
+        description="Inclusive ISO start date; required when `period=custom`.",
+    ),
+    to_date: date | None = Query(  # noqa: B008
+        default=None,
+        description="Inclusive ISO end date; required when `period=custom`.",
     ),
     _user: Admin = Depends(require_user),  # noqa: B008
     session: Session = Depends(get_db_readonly),  # noqa: B008
 ) -> DashboardActivityOut:
-    return DashboardActivityService(session).get(period=period)
+    try:
+        return DashboardActivityService(session).get(
+            period=period,
+            from_date=from_date,
+            to_date=to_date,
+        )
+    except CardexRangeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from None
 
 
 @router.get(

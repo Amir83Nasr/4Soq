@@ -374,6 +374,29 @@ def test_report_demo_data_and_csv_export(
     assert "کالا" in csv.text
     assert "سهم مبلغ" in csv.text
 
+    filtered = client.get(
+        "/api/v1/reports/sale",
+        params={"period": "7_days", "top_group": "فرش"},
+    )
+    assert filtered.status_code == 200
+    body = filtered.json()
+    assert body["invoices"]
+    assert all(line["name"] == "فرش" for invoice in body["invoices"] for line in invoice["lines"])
+    assert body["totals"]["amount"] > 0
+
+    filtered_csv = client.get(
+        "/api/v1/exports/reports/sale.csv",
+        params={"period": "7_days", "top_group": "فرش", "view": "product"},
+    )
+    assert filtered_csv.status_code == 200
+    assert "یخچال" not in filtered_csv.text
+
+    invalid_group = client.get(
+        "/api/v1/reports/sale",
+        params={"period": "7_days", "top_group": "نامعتبر"},
+    )
+    assert invalid_group.status_code == 422
+
 
 def test_report_analysis_context_uses_filtered_data(
     client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
@@ -393,6 +416,13 @@ def test_report_analysis_context_uses_filtered_data(
     assert context["top_products"]
     assert context["data_quality"]["currency"] == "Toman"
 
+    filtered_context = ReportAnalysisService(session).build(
+        kind="sale", period="7_days", top_group="فرش"
+    )
+    assert filtered_context["filters"]["top_group"] == "فرش"
+    assert filtered_context["top_products"]
+    assert all(product["name"] == "فرش" for product in filtered_context["top_products"])
+
     login_owner(client)
     saved = client.put(
         "/api/v1/ai/settings",
@@ -404,21 +434,63 @@ def test_report_analysis_context_uses_filtered_data(
     )
     assert saved.status_code == 200, saved.text
     captured: dict[str, str] = {}
+    chunks = ["تحلیل ", "گزارش"]
 
     def fake_stream(_self: object, messages: list[dict[str, str]]) -> AIStream:
         captured["content"] = messages[0]["content"]
-        return AIStream(model="test-model", chunks=iter(["تحلیل ", "گزارش"]))
+        return AIStream(model="test-model", chunks=iter(chunks))
 
     monkeypatch.setattr("app.services.ai.AIService.stream", fake_stream)
 
+    report_url = "/api/v1/ai/reports/sale/analysis/report"
+    assert client.get(report_url, params={"period": "7_days"}).status_code == 404
     response = client.post(
         "/api/v1/ai/reports/sale/analysis",
         json={"period": "7_days", "view": "invoice"},
     )
     assert response.status_code == 200, response.text
     assert "event: delta" in response.text
+    assert '"generated_at"' in response.text
     assert '"top_products"' in captured["content"]
     assert '"report"' in captured["content"]
+
+    saved_report = client.get(report_url, params={"period": "7_days"})
+    assert saved_report.status_code == 200, saved_report.text
+    body = saved_report.json()
+    assert body["content"] == "تحلیل گزارش"
+    assert body["model_id"] == "test-model"
+    assert body["generated_at"]
+
+    # The page view does not change the context, so the report is shared.
+    same_context = client.get(report_url, params={"period": "7_days", "view": "product"})
+    assert same_context.status_code == 200
+    assert same_context.json()["content"] == "تحلیل گزارش"
+
+    # Different filters, window, or report kind are separate saved contexts.
+    assert (
+        client.get(report_url, params={"period": "7_days", "top_group": "فرش"}).status_code == 404
+    )
+    assert client.get(report_url, params={"period": "30_days"}).status_code == 404
+    assert (
+        client.get(
+            "/api/v1/ai/reports/purchase/analysis/report",
+            params={"period": "7_days"},
+        ).status_code
+        == 404
+    )
+
+    # Regenerating replaces only the saved report for the same context.
+    chunks[:] = ["نسخه", " دوم"]
+    assert (
+        client.post(
+            "/api/v1/ai/reports/sale/analysis",
+            json={"period": "7_days", "view": "invoice"},
+        ).status_code
+        == 200
+    )
+    replaced = client.get(report_url, params={"period": "7_days"})
+    assert replaced.status_code == 200
+    assert replaced.json()["content"] == "نسخه دوم"
 
 
 def test_report_analysis_requires_a_management_account(client: TestClient) -> None:
@@ -437,3 +509,119 @@ def test_report_analysis_requires_a_management_account(client: TestClient) -> No
     # Admin passes the role guard; 503 proves AI is simply unconfigured.
     login(client)
     assert client.post(url, json={}).status_code == 503
+
+
+def test_report_analysis_saved_report_access(client: TestClient) -> None:
+    url = "/api/v1/ai/reports/sale/analysis/report"
+    assert client.get(url).status_code == 401
+
+    login(client)
+    created = client.post(
+        "/api/v1/users",
+        json={"username": "report-reader", "password": "viewer-pass-123", "role": "viewer"},
+    )
+    assert created.status_code == 201, created.text
+    login_as(client, "report-reader", "viewer-pass-123")
+    # Viewers may read the saved report; 404 proves the auth guard passed.
+    assert client.get(url).status_code == 404
+
+
+def test_report_analysis_includes_comparison_trend_and_breakdown(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_sale_types(session)
+    _seed_products(session)
+    monkeypatch.setattr(
+        "app.services.reports.get_settings",
+        lambda: SimpleNamespace(app_env="development", resolved_fixture_dir=None),
+    )
+
+    context = ReportAnalysisService(session).build(kind="sale", period="7_days")
+
+    assert context["context_version"] == 2
+    assert context["comparison"]["available"] is True
+    assert context["comparison"]["previous_amount"] > 0
+    assert context["comparison"]["previous_invoice_count"] > 0
+    assert context["comparison"]["amount_change_percent"] is not None
+    assert context["comparison"]["reason"] is None
+    assert context["trend"]["granularity"] == "day"
+    assert len(context["trend"]["points"]) == 7
+    points = context["trend"]["points"]
+    assert all("invoice_count" in point and "amount" in point for point in points)
+    assert context["models"]
+    assert abs(sum(model["share_percent"] for model in context["models"]) - 100) <= 0.5
+    assert context["categories"]
+    assert context["breakdown_cells"]
+    concentration = context["product_concentration"]
+    assert concentration["product_count"] > 0
+    assert concentration["top_1_share_percent"] > 0
+    assert context["totals"]["average_invoice"] is not None
+    assert context["totals"]["average_per_day"] is not None
+    assert "شبیه‌سازی‌شده" in " ".join(context["data_quality"]["notes"])
+
+    filtered = ReportAnalysisService(session).build(kind="sale", period="7_days", top_group="فرش")
+    assert filtered["comparison"]["available"] is False
+    assert filtered["comparison"]["reason"]
+    assert "فیلترشده" in str(filtered["comparison"]["reason"])
+    assert filtered["comparison"]["previous_amount"] is None
+
+
+def test_report_analysis_long_window_uses_weekly_trend(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_sale_types(session)
+    _seed_products(session)
+    monkeypatch.setattr(
+        "app.services.reports.get_settings",
+        lambda: SimpleNamespace(app_env="development", resolved_fixture_dir=None),
+    )
+
+    context = ReportAnalysisService(session).build(kind="sale", period="30_days")
+
+    assert context["trend"]["granularity"] == "day"
+    assert len(context["trend"]["points"]) == 30
+
+    custom = ReportAnalysisService(session).build(
+        kind="sale",
+        period="custom",
+        from_date=date(2026, 10, 1),
+        to_date=date(2026, 11, 30),
+    )
+    assert custom["trend"]["granularity"] == "week"
+    assert len(custom["trend"]["points"]) == 9
+
+
+def test_report_service_header_totals_from_invoice_list(
+    client: TestClient, session: Session
+) -> None:
+    _seed_sale_types(session)
+    _seed_products(session)
+    today = (datetime.now(UTC) + TEHRAN_OFFSET).date()
+    service = ReportService(
+        session,
+        settings=REPORT_SETTINGS,
+        transport=httpx.MockTransport(ReportParsina(_jalali(today))),
+    )
+
+    configured, amount, count = service.header_totals(kind="sale", from_date=today, to_date=today)
+    assert (configured, amount, count) == (True, 30_000, 2)
+
+    configured, amount, count = service.header_totals(
+        kind="sale", from_date=today, to_date=today, sale_type_id=2
+    )
+    assert (configured, amount, count) == (True, 10_000, 1)
+
+
+def test_report_analysis_disabled_without_parsina(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "app.services.reports.get_settings",
+        lambda: SimpleNamespace(app_env="production", resolved_fixture_dir=None),
+    )
+    context = ReportAnalysisService(session).build(kind="sale", period="7_days")
+
+    assert context["report"]["configured"] is False
+    assert context["comparison"]["available"] is False
+    notes = " ".join(context["data_quality"]["notes"])
+    assert "اتصال پارسینا تنظیم نشده است" in notes

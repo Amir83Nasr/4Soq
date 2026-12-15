@@ -1,7 +1,7 @@
 """SQLAlchemy models — machine-readable values only, never Jalali/Persian strings."""
 
 from app.models.ai import AIConfig
-from app.models.analysis import ProductAnalysisReport
+from app.models.analysis import AnalysisReport, ProductAnalysisReport
 from app.models.auth import Admin
 from app.models.backup import BackupRecord, BackupState
 from app.models.catalog import Category, Product, SaleType
@@ -18,6 +18,7 @@ from app.models.suggested_price import SuggestedPriceFormula
 
 __all__ = [
     "AIConfig",
+    "AnalysisReport",
     "ProductAnalysisReport",
     "Admin",
     "AdminSession",

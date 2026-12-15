@@ -7,6 +7,12 @@ from app.services.ai import (
     AIService,
     AIStream,
 )
+from app.services.analysis_prompts import (
+    dashboard_analysis_prompt,
+    product_analysis_prompt,
+    report_analysis_prompt,
+)
+from app.services.analysis_reports import AnalysisReportService
 from app.services.auth import LOGIN_ERROR, AuthService
 from app.services.backups import (
     BackupRequestError,
@@ -64,6 +70,10 @@ __all__ = [
     "AIProviderError",
     "AIService",
     "AIStream",
+    "AnalysisReportService",
+    "dashboard_analysis_prompt",
+    "product_analysis_prompt",
+    "report_analysis_prompt",
     "LOGIN_ERROR",
     "INVALID_CATEGORY_ERROR",
     "LOW_STOCK_THRESHOLD_KEY",

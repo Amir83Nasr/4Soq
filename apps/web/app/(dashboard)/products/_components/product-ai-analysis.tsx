@@ -15,6 +15,7 @@ import {
   type AIStreamDone,
   type ProductAnalysisReport,
 } from "@/lib/api"
+import { copyTextToClipboard } from "@/lib/clipboard"
 
 const GENERATE_ERROR = "تهیه گزارش تحلیلی انجام نشد. دوباره تلاش کنید."
 const DELETE_ERROR = "حذف گزارش انجام نشد. دوباره تلاش کنید."
@@ -107,7 +108,7 @@ export function ProductAIAnalysis({
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(report)
+      await copyTextToClipboard(report)
       toast.success("گزارش کپی شد.")
     } catch {
       toast.error("کپی گزارش انجام نشد.")

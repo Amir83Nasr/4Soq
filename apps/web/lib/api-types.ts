@@ -306,11 +306,20 @@ export interface AITestResult {
 export interface AIStreamDone {
   model: string
   latency_ms: number
+  /** Set when the completed report was saved server-side. */
+  generated_at?: string
 }
 
 /** Last complete AI report saved for one product. */
 export interface ProductAnalysisReport {
   product_id: number
+  content: string
+  model_id: string
+  generated_at: string
+}
+
+/** Last complete AI report saved for one dashboard or report-filter context. */
+export interface AnalysisReport {
   content: string
   model_id: string
   generated_at: string

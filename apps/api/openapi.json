@@ -344,7 +344,7 @@
           "AI"
         ],
         "summary": "Stream an AI analysis of one product",
-        "description": "Builds a bounded, privacy-safe context for one product (the catalog row, fresh competitor prices, and the live 30-day cardex) and streams the model analysis as Server-Sent Events. The client sends no prompt and cannot inject context; counterparty names, invoice ids, and competitor URLs never leave the backend. Owner and admin only.",
+        "description": "Builds a bounded, privacy-safe context for one product (the catalog row, fresh competitor prices, and the live 60-day cardex for 30-day sales with previous-period comparison) and streams the model analysis as Server-Sent Events. The client sends no prompt and cannot inject context; counterparty names, invoice ids, and competitor URLs never leave the backend. Owner and admin only.",
         "operationId": "stream_product_analysis",
         "security": [
           {
@@ -431,9 +431,26 @@
         "tags": [
           "AI"
         ],
-        "summary": "Stream a daily AI analysis of the dashboard",
-        "description": "Builds a bounded, privacy-safe context from the dashboard aggregates (catalog counters, 7-day sale/purchase activity, category shares, and the largest fresh competitor price gaps) and streams the model analysis as Server-Sent Events. The client sends no prompt and cannot inject context. Owner and admin only.",
+        "summary": "Stream an AI analysis of the dashboard window",
+        "description": "Builds a bounded, privacy-safe context for the selected dashboard window (sale/purchase activity, comparison with the previous equal window, category shares, catalog sections, stock alerts, and the largest fresh competitor price gaps) and streams the model analysis as Server-Sent Events. The client sends only the window filters, never a prompt or data. Owner and admin only.",
         "operationId": "stream_dashboard_analysis",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DashboardAnalysisIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "SSE stream of delta/done/error events.",
@@ -457,6 +474,16 @@
           },
           "403": {
             "description": "Signed in, but the account role is not allowed to perform this action (`forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
             "content": {
               "application/json": {
                 "schema": {
@@ -489,7 +516,7 @@
           "AI"
         ],
         "summary": "Stream an AI analysis of a sales or purchase report",
-        "description": "Builds a bounded context from the filtered report (totals, sale-type split, and the top products) and streams the model analysis as Server-Sent Events. The client sends only the page filters, never a prompt or data. Owner and admin only.",
+        "description": "Builds a bounded context from the filtered report (totals, previous-period comparison, bounded trend, model and category breakdowns, and top products) and streams the model analysis as Server-Sent Events. The client sends only the page filters, never a prompt or data. Owner and admin only.",
         "operationId": "stream_report_analysis",
         "security": [
           {
@@ -564,6 +591,287 @@
           },
           "503": {
             "description": "The requested integration is not configured or temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/dashboard/analysis/report": {
+      "get": {
+        "tags": [
+          "AI"
+        ],
+        "summary": "Read the saved dashboard analysis",
+        "description": "The last complete AI dashboard analysis for one window, if any. Any signed-in account can read it; a new analysis for the same window replaces it.",
+        "operationId": "get_dashboard_analysis_report",
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(today|3_days|7_days|30_days|custom)$",
+              "default": "7_days",
+              "title": "Period"
+            }
+          },
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive ISO start; required with `period=custom`.",
+              "title": "From Date"
+            },
+            "description": "Inclusive ISO start; required with `period=custom`."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive ISO end; required with `period=custom`.",
+              "title": "To Date"
+            },
+            "description": "Inclusive ISO end; required with `period=custom`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisReportOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session cookie (`unauthorized`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested resource does not exist (`not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/reports/{kind}/analysis/report": {
+      "get": {
+        "tags": [
+          "AI"
+        ],
+        "summary": "Read the saved report analysis",
+        "description": "The last complete AI analysis for one report kind and filter set, if any. The page view is ignored because the context always reads invoice lines. Any signed-in account can read it; a new analysis replaces it.",
+        "operationId": "get_report_analysis_report",
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "sale",
+                "purchase"
+              ],
+              "type": "string",
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(today|3_days|7_days|30_days|custom)$",
+              "default": "30_days",
+              "title": "Period"
+            }
+          },
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive ISO start; required with `period=custom`.",
+              "title": "From Date"
+            },
+            "description": "Inclusive ISO start; required with `period=custom`."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive ISO end; required with `period=custom`.",
+              "title": "To Date"
+            },
+            "description": "Inclusive ISO end; required with `period=custom`."
+          },
+          {
+            "name": "sale_type_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sale Type Id"
+            }
+          },
+          {
+            "name": "top_group",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "کالای دیجیتال",
+                    "لوازم خانگی",
+                    "فرش",
+                    "مبلمان"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Catalog section filter (فرش، مبلمان، لوازم خانگی، کالای دیجیتال).",
+              "title": "Top Group"
+            },
+            "description": "Catalog section filter (فرش، مبلمان، لوازم خانگی، کالای دیجیتال)."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisReportOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session cookie (`unauthorized`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested resource does not exist (`not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1540,7 +1848,7 @@
           "Dashboard"
         ],
         "summary": "Sale/purchase activity",
-        "description": "Sale and purchase totals, a zero-filled daily trend, and the sale share of each catalog section for the selected window. Amounts are integer Toman.",
+        "description": "Sale and purchase totals, a zero-filled daily trend, and the sale share of each catalog section for the selected window. `period` is one of `today`, `3_days`, `7_days`, or `30_days`, or `custom` with `from_date` and `to_date` (ISO, inclusive, at most 90 days). Amounts are integer Toman.",
         "operationId": "dashboard_activity",
         "security": [
           {
@@ -1553,18 +1861,49 @@
             "in": "query",
             "required": false,
             "schema": {
-              "enum": [
-                "today",
-                "3_days",
-                "7_days",
-                "30_days"
-              ],
               "type": "string",
-              "description": "`today`, `3_days`, `7_days`, or `30_days`.",
+              "pattern": "^(today|3_days|7_days|30_days|custom)$",
               "default": "7_days",
               "title": "Period"
+            }
+          },
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive ISO start date; required when `period=custom`.",
+              "title": "From Date"
             },
-            "description": "`today`, `3_days`, `7_days`, or `30_days`."
+            "description": "Inclusive ISO start date; required when `period=custom`."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive ISO end date; required when `period=custom`.",
+              "title": "To Date"
+            },
+            "description": "Inclusive ISO end date; required when `period=custom`."
           }
         ],
         "responses": {
@@ -1683,7 +2022,7 @@
           "Reports"
         ],
         "summary": "Sales or purchase invoice report",
-        "description": "Invoice report for one window (presets or a custom range of at most 90 days). `kind=sale` supports `sale_type_id`; `kind=purchase` ignores it. `view=invoice` returns invoice headers with product lines, `view=product` aggregates the same lines per product. Amounts are integer Toman. `partial` is true when the detail scan hit its cap; totals stay header-based. Search matches invoice number, counterparty, sale type, product name, and SKU.",
+        "description": "Invoice report for one window (presets or a custom range of at most 90 days). `kind=sale` supports `sale_type_id`; `kind=purchase` ignores it. `top_group` keeps only invoice lines whose product belongs to that catalog section; totals then cover those lines. `view=invoice` returns invoice headers with product lines, `view=product` aggregates the same lines per product. `breakdown` splits the scanned line amounts by catalog category and sale/purchase model. Amounts are integer Toman. `partial` is true when the detail scan hit its cap; totals stay header-based unless `top_group` restricts the report to scanned lines. Search matches invoice number, counterparty, sale type, product name, and SKU.",
         "operationId": "get_report",
         "security": [
           {
@@ -1769,6 +2108,30 @@
               ],
               "title": "Sale Type Id"
             }
+          },
+          {
+            "name": "top_group",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "کالای دیجیتال",
+                    "لوازم خانگی",
+                    "فرش",
+                    "مبلمان"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Catalog section filter (فرش، مبلمان، لوازم خانگی، کالای دیجیتال).",
+              "title": "Top Group"
+            },
+            "description": "Catalog section filter (فرش، مبلمان، لوازم خانگی، کالای دیجیتال)."
           },
           {
             "name": "q",
@@ -3688,6 +4051,30 @@
             }
           },
           {
+            "name": "top_group",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "کالای دیجیتال",
+                    "لوازم خانگی",
+                    "فرش",
+                    "مبلمان"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Catalog section filter (فرش، مبلمان، لوازم خانگی، کالای دیجیتال).",
+              "title": "Top Group"
+            },
+            "description": "Catalog section filter (فرش، مبلمان، لوازم خانگی، کالای دیجیتال)."
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
@@ -5131,6 +5518,32 @@
           "purchase"
         ],
         "title": "ActivityPointOut"
+      },
+      "AnalysisReportOut": {
+        "properties": {
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "model_id": {
+            "type": "string",
+            "title": "Model Id"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At",
+            "description": "UTC timestamp of the saved report."
+          }
+        },
+        "type": "object",
+        "required": [
+          "content",
+          "model_id",
+          "generated_at"
+        ],
+        "title": "AnalysisReportOut",
+        "description": "The last complete AI report saved for one analysis context."
       },
       "BackupOut": {
         "properties": {
@@ -6680,6 +7093,45 @@
         "title": "DashboardActivityOut",
         "description": "Sale/purchase totals and daily trend for the dashboard period."
       },
+      "DashboardAnalysisIn": {
+        "properties": {
+          "period": {
+            "type": "string",
+            "pattern": "^(today|3_days|7_days|30_days|custom)$",
+            "title": "Period",
+            "default": "7_days"
+          },
+          "from_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Date",
+            "description": "Required when `period=custom`."
+          },
+          "to_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Date",
+            "description": "Required when `period=custom`."
+          }
+        },
+        "type": "object",
+        "title": "DashboardAnalysisIn",
+        "description": "Window for a server-built AI analysis of the dashboard."
+      },
       "DashboardGroupOut": {
         "properties": {
           "name": {
@@ -7664,6 +8116,23 @@
             ],
             "title": "Sale Type Id"
           },
+          "top_group": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "کالای دیجیتال",
+                  "لوازم خانگی",
+                  "فرش",
+                  "مبلمان"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Group"
+          },
           "q": {
             "type": "string",
             "maxLength": 200,
@@ -7683,6 +8152,34 @@
         "type": "object",
         "title": "ReportAnalysisIn",
         "description": "Filters for a server-built AI analysis of one report page."
+      },
+      "ReportBreakdownOut": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "title": "Category",
+            "description": "Catalog category (دسته‌بندی) or «سایر»."
+          },
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "description": "Sale type (sales) or purchase terms (purchases); «نامشخص» when missing."
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Amount",
+            "description": "Net line amount in Toman."
+          }
+        },
+        "type": "object",
+        "required": [
+          "category",
+          "model",
+          "amount"
+        ],
+        "title": "ReportBreakdownOut",
+        "description": "One category × sale/purchase model cell of the report amount split."
       },
       "ReportInvoiceOut": {
         "properties": {
@@ -7910,6 +8407,14 @@
             "type": "array",
             "title": "Products",
             "description": "Filled when `view=product`."
+          },
+          "breakdown": {
+            "items": {
+              "$ref": "#/components/schemas/ReportBreakdownOut"
+            },
+            "type": "array",
+            "title": "Breakdown",
+            "description": "Scanned line amounts split by catalog category and sale/purchase model."
           }
         },
         "type": "object",

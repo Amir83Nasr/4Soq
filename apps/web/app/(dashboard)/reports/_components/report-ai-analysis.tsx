@@ -18,15 +18,16 @@ export function ReportAIAnalysis({
 }) {
   if (!canManage) return null
   const noun = kind === "sale" ? "فروش" : "خرید"
-  // A new filter set is a new conversation: remount instead of showing the
-  // previous filters' report.
+  // A new filter set is a new analysis context: remount so the dialog loads
+  // the saved report for those filters (the view tab does not change context).
   const contextKey = [
+    kind,
     filters.period,
     filters.from_date,
     filters.to_date,
     filters.sale_type_id,
+    filters.top_group,
     filters.q,
-    filters.view,
   ].join("|")
   return (
     <StreamedAnalysisDialog
@@ -34,6 +35,7 @@ export function ReportAIAnalysis({
       triggerLabel="تحلیل با هوش مصنوعی"
       title={`تحلیل گزارش ${noun}`}
       description={`تحلیل داده‌های فیلترشده همین صفحه (${noun})؛ مبلغ‌ها به تومان است و این تحلیل جای تصمیم نهایی مدیر را نمی‌گیرد.`}
+      loadSaved={() => api.reportAnalysisReport(kind, filters)}
       start={(handlers, signal) =>
         api.streamReportAnalysis(kind, filters, handlers, signal)
       }

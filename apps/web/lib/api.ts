@@ -17,6 +17,7 @@ import type {
   AISettingsUpdate,
   AIStreamDone,
   AITestResult,
+  AnalysisReport,
   ApiError,
   BackupRecord,
   BackupSettings,
@@ -29,6 +30,7 @@ import type {
   CompetitorStore,
   CompetitorSyncStatus,
   DashboardActivity,
+  DashboardAnalysisFilters,
   DashboardOverview,
   DashboardSummary,
   InventorySummary,
@@ -230,7 +232,11 @@ async function streamAIRequest(
       return
     }
     if (frame.event === "done") {
-      const done = payload as { model?: unknown; latency_ms?: unknown }
+      const done = payload as {
+        model?: unknown
+        latency_ms?: unknown
+        generated_at?: unknown
+      }
       if (
         typeof done.model !== "string" ||
         typeof done.latency_ms !== "number"
@@ -238,7 +244,13 @@ async function streamAIRequest(
         throw new ApiRequestError(0, "پاسخ سرویس هوش مصنوعی ناقص بود.")
       }
       completed = true
-      handlers.onDone({ model: done.model, latency_ms: done.latency_ms })
+      handlers.onDone({
+        model: done.model,
+        latency_ms: done.latency_ms,
+        ...(typeof done.generated_at === "string"
+          ? { generated_at: done.generated_at }
+          : {}),
+      })
       return
     }
     if (frame.event === "error") {
@@ -362,13 +374,17 @@ export const api = {
     )
   },
   /**
-   * SSE stream of the dashboard's daily analysis. Context and prompt are built
-   * server-side; the client sends an empty body.
+   * SSE stream of the dashboard analysis for the selected window. Context and
+   * prompt are built server-side; the client sends only the window filters.
    */
-  streamDashboardAnalysis(handlers: AIStreamHandlers, signal?: AbortSignal) {
+  streamDashboardAnalysis(
+    filters: DashboardAnalysisFilters,
+    handlers: AIStreamHandlers,
+    signal?: AbortSignal
+  ) {
     return streamAIRequest(
       "/api/v1/ai/dashboard/analysis",
-      {},
+      filters,
       handlers,
       signal
     )
@@ -385,6 +401,27 @@ export const api = {
       filters,
       handlers,
       signal
+    )
+  },
+  dashboardAnalysisReport(window?: {
+    period?: CardexPeriodKey
+    from_date?: string
+    to_date?: string
+  }) {
+    const params = new URLSearchParams()
+    if (window?.period) params.set("period", window.period)
+    if (window?.period === "custom" && window.from_date && window.to_date) {
+      params.set("from_date", window.from_date)
+      params.set("to_date", window.to_date)
+    }
+    const query = params.toString()
+    return request<AnalysisReport>(
+      `/api/v1/ai/dashboard/analysis/report${query ? `?${query}` : ""}`
+    )
+  },
+  reportAnalysisReport(kind: ReportKind, filters: ReportFilters = {}) {
+    return request<AnalysisReport>(
+      `/api/v1/ai/reports/${kind}/analysis/report${reportQuery(filters)}`
     )
   },
   productAnalysisReport(productId: number) {
@@ -591,9 +628,17 @@ export const api = {
     return request<CatalogSection[]>("/api/v1/dashboard/catalog-breakdown")
   },
   /** Sale/purchase totals, daily trend, and category shares for one window. */
-  dashboardActivity(period: CardexPeriodKey) {
+  dashboardActivity(
+    period: CardexPeriodKey,
+    range?: { from: string; to: string }
+  ) {
+    const params = new URLSearchParams({ period })
+    if (period === "custom" && range) {
+      params.set("from_date", range.from)
+      params.set("to_date", range.to)
+    }
     return request<DashboardActivity>(
-      `/api/v1/dashboard/activity?period=${encodeURIComponent(period)}`
+      `/api/v1/dashboard/activity?${params.toString()}`
     )
   },
   /** Sales or purchase report for one window, filter, and view. */

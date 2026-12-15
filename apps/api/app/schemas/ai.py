@@ -3,7 +3,7 @@
 The API key is write-only: `AISettingsOut` only reports whether one is stored.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -121,3 +121,18 @@ class ProductAnalysisReportOut(BaseModel):
     generated_at: datetime = Field(description="UTC timestamp of the saved report.")
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class AnalysisReportOut(BaseModel):
+    """The last complete AI report saved for one analysis context."""
+
+    content: str
+    model_id: str
+    generated_at: datetime = Field(description="UTC timestamp of the saved report.")
+
+    model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("generated_at")
+    @classmethod
+    def ensure_utc(cls, value: datetime) -> datetime:
+        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)

@@ -2,7 +2,7 @@
 
 The model never touches the database or Parsina. This service assembles one
 bounded, privacy-safe payload from the product row, fresh competitor listings,
-and the live 30-day cardex, and computes every number the model may use.
+and the live 60-day cardex, and computes every number the model may use.
 
 Counterparty names, invoice ids, competitor URLs, and raw invoice lines stay in
 Charsooq: the model only sees aggregates and dates. The payload is model-facing,
@@ -31,7 +31,6 @@ from app.services.cardex import TEHRAN_OFFSET, ProductCardexService
 from app.services.competitor import STORE_LABELS, CompetitorNotFoundError, CompetitorService
 
 # ── POLICY ────────────────────────────────────────────────────────────
-ANALYSIS_PERIOD = "30_days"
 ANALYSIS_WINDOW_DAYS = 30
 RECENT_WINDOW_DAYS = 7
 LEAD_TIME_DAYS = 7
@@ -78,27 +77,40 @@ def _margin_percent(price: int, buy_price: int | None) -> float | None:
     return round((price - buy_price) / price * 100, 1)
 
 
-def _window() -> tuple[date, date]:
-    today = (datetime.now(UTC) + TEHRAN_OFFSET).date()
-    return today - timedelta(days=ANALYSIS_WINDOW_DAYS - 1), today
+def _change_percent(current: float, previous: float) -> float | None:
+    if previous <= 0:
+        return None
+    return round((current - previous) / previous * 100, 1)
+
+
+def _window_end() -> date:
+    return (datetime.now(UTC) + TEHRAN_OFFSET).date()
 
 
 # ── SALES ─────────────────────────────────────────────────────────────
 
 
-def _sale_entries(cardex: ProductCardexOut) -> list[CardexEntryOut]:
-    return [entry for entry in cardex.entries if entry.kind == "sale" and not entry.is_cancelled]
+def _active_entries(cardex: ProductCardexOut, *, kind: str) -> list[CardexEntryOut]:
+    return [
+        entry
+        for entry in cardex.entries
+        if entry.kind == kind and not entry.is_cancelled and entry.invoice_date is not None
+    ]
 
 
-def _window_totals(
-    entries: Sequence[CardexEntryOut], *, since: date | None
-) -> tuple[float, int, int]:
+def _in_window(entries: Sequence[CardexEntryOut], start: date, end: date) -> list[CardexEntryOut]:
+    return [
+        entry
+        for entry in entries
+        if entry.invoice_date is not None and start <= entry.invoice_date <= end
+    ]
+
+
+def _totals(entries: Sequence[CardexEntryOut]) -> tuple[float, int, int]:
     quantity = 0.0
     amount = 0
     invoices: set[int] = set()
     for entry in entries:
-        if since is not None and (entry.invoice_date is None or entry.invoice_date < since):
-            continue
         quantity += entry.quantity
         amount += entry.net_price
         invoices.add(entry.invoice_id)
@@ -118,7 +130,75 @@ def _top_days(entries: Sequence[CardexEntryOut]) -> list[dict[str, object]]:
     ]
 
 
-# ── INVENTORY + REORDER ───────────────────────────────────────────────
+def _daily_series(
+    entries: Sequence[CardexEntryOut], start: date, end: date
+) -> list[dict[str, object]]:
+    quantity_by_day: dict[date, float] = {}
+    amount_by_day: dict[date, int] = {}
+    for entry in entries:
+        day = entry.invoice_date
+        if day is None or day < start or day > end:
+            continue
+        quantity_by_day[day] = quantity_by_day.get(day, 0.0) + entry.quantity
+        amount_by_day[day] = amount_by_day.get(day, 0) + entry.net_price
+    series: list[dict[str, object]] = []
+    day = start
+    while day <= end:
+        series.append(
+            {
+                "date": _jalali(day),
+                "quantity": round(quantity_by_day.get(day, 0.0), 3),
+                "amount_toman": amount_by_day.get(day, 0),
+            }
+        )
+        day += timedelta(days=1)
+    return series
+
+
+# ── PURCHASES + INVENTORY + REORDER ───────────────────────────────────
+
+
+def _purchases(
+    purchases: Sequence[CardexEntryOut],
+    *,
+    current_start: date,
+    to_date: date,
+) -> tuple[dict[str, object], tuple[float, int]]:
+    current = _in_window(purchases, current_start, to_date)
+    quantity, amount, invoices = _totals(current)
+    last_entry = max(
+        purchases,
+        key=lambda entry: (entry.invoice_date or date.min, entry.invoice_id),
+        default=None,
+    )
+    last_purchase: dict[str, object] | None = None
+    if last_entry is not None and last_entry.invoice_date is not None:
+        unit_cost = (
+            _money(Decimal(last_entry.net_price) / Decimal(str(last_entry.quantity)))
+            if last_entry.quantity > 0
+            else None
+        )
+        last_purchase = {
+            "date": _jalali(last_entry.invoice_date),
+            "quantity": round(last_entry.quantity, 3),
+            "unit_cost_toman": unit_cost,
+        }
+    return (
+        {
+            "last_30_days": {
+                "quantity": round(quantity, 3),
+                "amount_toman": amount,
+                "invoice_count": invoices,
+            },
+            "last_purchase": last_purchase,
+            "avg_unit_cost_30d_toman": (
+                _money(Decimal(amount) / Decimal(str(quantity)))
+                if quantity > 0 and amount > 0
+                else None
+            ),
+        },
+        (quantity, amount),
+    )
 
 
 def _inventory(stock: float, average_daily: float) -> dict[str, object]:
@@ -152,13 +232,12 @@ def _inventory(stock: float, average_daily: float) -> dict[str, object]:
     }
 
 
-def _unit_cost(product: Product, cardex: ProductCardexOut) -> int | None:
+def _unit_cost(product: Product, purchase_quantity: float, purchase_amount: int) -> int | None:
     """Cost per unit: the stored buy price, else the 30-day purchase average."""
     if product.buy_price is not None and product.buy_price > 0:
         return _money(product.buy_price)
-    purchase_quantity = cardex.summary.purchase_quantity
-    if purchase_quantity > 0 and cardex.summary.purchase_amount > 0:
-        return _money(Decimal(cardex.summary.purchase_amount) / Decimal(str(purchase_quantity)))
+    if purchase_quantity > 0 and purchase_amount > 0:
+        return _money(Decimal(purchase_amount) / Decimal(str(purchase_quantity)))
     return None
 
 
@@ -215,6 +294,11 @@ def _market(price: int, listings: Sequence[CompetitorListingOut]) -> tuple[dict[
     competitors: list[dict[str, object]] = []
     prices: list[int] = []
     stale_prices = 0
+    in_stock_count = 0
+    out_of_stock_count = 0
+    changes: list[float] = []
+    cheapest: tuple[int, str] | None = None
+    priciest: tuple[int, str] | None = None
     for listing in listings:
         if not listing.is_active:
             continue
@@ -224,11 +308,22 @@ def _market(price: int, listings: Sequence[CompetitorListingOut]) -> tuple[dict[
             if listing.fetched_price is not None or listing.manual_price is not None:
                 stale_prices += 1
             continue
+        label = STORE_LABELS.get(listing.store, listing.store)
         prices.append(amount)
+        if listing.effective_in_stock is True:
+            in_stock_count += 1
+        elif listing.effective_in_stock is False:
+            out_of_stock_count += 1
+        if listing.price_change_percent is not None:
+            changes.append(listing.price_change_percent)
+        if cheapest is None or amount < cheapest[0]:
+            cheapest = (amount, label)
+        if priciest is None or amount > priciest[0]:
+            priciest = (amount, label)
         competitors.append(
             {
                 "store": listing.store,
-                "store_label": STORE_LABELS.get(listing.store, listing.store),
+                "store_label": label,
                 "price_toman": amount,
                 "in_stock": listing.effective_in_stock,
                 "fresh": True,
@@ -250,6 +345,19 @@ def _market(price: int, listings: Sequence[CompetitorListingOut]) -> tuple[dict[
             "max_price_toman": max(prices) if prices else None,
             "our_diff_percent": diff,
             "sample_size": len(prices),
+            "cheapest": (
+                {"store_label": cheapest[1], "price_toman": cheapest[0]}
+                if cheapest is not None
+                else None
+            ),
+            "priciest": (
+                {"store_label": priciest[1], "price_toman": priciest[0]}
+                if priciest is not None
+                else None
+            ),
+            "in_stock_count": in_stock_count,
+            "out_of_stock_count": out_of_stock_count,
+            "avg_change_percent": (round(sum(changes) / len(changes), 1) if changes else None),
         },
         stale_prices,
     )
@@ -282,13 +390,32 @@ def build_analysis_payload(
     app_env: str,
 ) -> dict[str, Any]:
     """One JSON-safe context for the model; every value is precomputed."""
-    window = next((period for period in cardex.periods if period.key == ANALYSIS_PERIOD), None)
-    from_date, to_date = (window.from_date, window.to_date) if window else _window()
+    to_date = cardex.to_date
+    current_start = to_date - timedelta(days=ANALYSIS_WINDOW_DAYS - 1)
+    previous_end = current_start - timedelta(days=1)
+    previous_start = previous_end - timedelta(days=ANALYSIS_WINDOW_DAYS - 1)
+    previous_available = cardex.configured and cardex.from_date <= previous_start
 
-    sales = _sale_entries(cardex)
-    quantity_30, amount_30, invoices_30 = _window_totals(sales, since=None)
+    sales = _active_entries(cardex, kind="sale")
+    current_sales = _in_window(sales, current_start, to_date)
+    quantity_30, amount_30, invoices_30 = _totals(current_sales)
     recent_start = to_date - timedelta(days=RECENT_WINDOW_DAYS - 1)
-    quantity_7, amount_7, invoices_7 = _window_totals(sales, since=recent_start)
+    quantity_7, amount_7, invoices_7 = _totals(_in_window(current_sales, recent_start, to_date))
+
+    previous_block: dict[str, object] | None = None
+    previous_quantity = 0.0
+    change_quantity: float | None = None
+    change_amount: float | None = None
+    if previous_available:
+        previous_sales = _in_window(sales, previous_start, previous_end)
+        previous_quantity, previous_amount, previous_invoices = _totals(previous_sales)
+        previous_block = {
+            "quantity": round(previous_quantity, 3),
+            "amount_toman": previous_amount,
+            "invoice_count": previous_invoices,
+        }
+        change_quantity = _change_percent(quantity_30, previous_quantity)
+        change_amount = _change_percent(float(amount_30), float(previous_amount))
 
     stock = _quantity(product.stock) or 0.0
     average_daily = round(quantity_30 / ANALYSIS_WINDOW_DAYS, 3)
@@ -296,13 +423,23 @@ def build_analysis_payload(
 
     price = _money(product.price) or 0
     buy_price = _money(product.buy_price) if product.buy_price and product.buy_price > 0 else None
-    unit_cost = _unit_cost(product, cardex)
+    purchases, purchases_30 = _purchases(
+        _active_entries(cardex, kind="purchase"),
+        current_start=current_start,
+        to_date=to_date,
+    )
+    purchase_quantity_30, purchase_amount_30 = purchases_30
+    unit_cost = _unit_cost(product, purchase_quantity_30, purchase_amount_30)
     margin = _margin_percent(price, buy_price)
     market, stale_prices = _market(price, listings)
     market["price_bounds"] = _price_bounds(
         price,
         allowed_decrease=product.allowed_decrease_percent,
         allowed_increase=product.allowed_increase_percent,
+    )
+    avg_price = market["avg_price_toman"]
+    market["margin_at_avg_percent"] = (
+        _margin_percent(avg_price, unit_cost) if isinstance(avg_price, int) else None
     )
     reorder = _reorder(
         stock=stock,
@@ -314,11 +451,14 @@ def build_analysis_payload(
     notes: list[str] = []
     if not cardex.configured:
         notes.append("اتصال پارسینا تنظیم نشده است؛ داده فروش در دسترس نیست.")
-    elif not sales:
+    elif not current_sales:
         notes.append("در ۳۰ روز گذشته فروشی برای این کالا ثبت نشده است.")
+    if not previous_available:
+        notes.append("داده فروش ۳۰ روز قبل در دسترس نیست؛ مقایسه با دورهٔ قبل ممکن نیست.")
+    elif previous_quantity <= 0:
+        notes.append("در دورهٔ ۳۰ روزهٔ قبل فروشی ثبت نشده است؛ درصد تغییر قابل محاسبه نیست.")
     if app_env == "development" or get_settings().resolved_fixture_dir is not None:
         notes.append("داده فروش شبیه‌سازی‌شده است و ممکن است نمایشی باشد.")
-    notes.append("داده فروش ۳۰ روز قبل در دسترس نیست؛ مقایسه با دورهٔ قبل ممکن نیست.")
     notes.append("میانگین فروش دسته در دسترس نیست.")
     if unit_cost is None:
         notes.append("قیمت خرید ثبت نشده است؛ سرمایهٔ لازم برای خرید قابل برآورد نیست.")
@@ -326,11 +466,13 @@ def build_analysis_payload(
         notes.append(f"{stale_prices} قیمت رقیب کهنه است و در تحلیل بازار لحاظ نشد.")
 
     return {
-        "context_version": 1,
+        "context_version": 2,
         "period": {
             "days": ANALYSIS_WINDOW_DAYS,
-            "from": _jalali(from_date),
+            "from": _jalali(current_start),
             "to": _jalali(to_date),
+            "previous_from": _jalali(previous_start),
+            "previous_to": _jalali(previous_end),
         },
         "product": {
             "name": product.name,
@@ -342,6 +484,7 @@ def build_analysis_payload(
             "buy_price_toman": buy_price,
             "margin_percent": margin,
             "stock": stock,
+            "stock_value_toman": int(round(price * stock)),
             "warehouse_stock": _quantity(product.ware_remain),
             "is_active": product.is_active,
         },
@@ -358,17 +501,25 @@ def build_analysis_payload(
                 "amount_toman": amount_30,
                 "invoice_count": invoices_30,
             },
-            "previous_30_days": None,
-            "change_30d_percent": None,
+            "previous_30_days": previous_block,
+            "previous_available": previous_available,
+            "change_quantity_percent": change_quantity,
+            "change_amount_percent": change_amount,
             "avg_daily_30d": average_daily,
-            "top_days": _top_days(sales),
+            "avg_unit_price_30d_toman": (
+                round(amount_30 / quantity_30) if quantity_30 > 0 else None
+            ),
+            "top_days": _top_days(current_sales),
+            "daily": _daily_series(current_sales, current_start, to_date),
             "category_avg_30d": None,
         },
+        "purchases": {"available": cardex.configured, **purchases},
         "inventory": inventory,
         "reorder": reorder,
         "market": market,
         "data_quality": {
             "sales_configured": cardex.configured,
+            "previous_available": previous_available,
             "stale_prices": stale_prices,
             "notes": notes,
         },
@@ -392,8 +543,14 @@ class ProductAnalysisService:
             # The product exists, so this is only a stale lookup edge case.
             listings = []
 
+        today = _window_end()
+        current_start = today - timedelta(days=ANALYSIS_WINDOW_DAYS - 1)
+        previous_start = current_start - timedelta(days=ANALYSIS_WINDOW_DAYS)
         cardex = ProductCardexService(self._session).get(
-            product_id=product_id, period=ANALYSIS_PERIOD
+            product_id=product_id,
+            period="custom",
+            from_date=previous_start,
+            to_date=today,
         )
         return build_analysis_payload(
             product=product,

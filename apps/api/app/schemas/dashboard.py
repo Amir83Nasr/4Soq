@@ -108,6 +108,17 @@ class DashboardActivityOut(BaseModel):
     )
 
 
+class DashboardAnalysisIn(BaseModel):
+    """Window for a server-built AI analysis of the dashboard."""
+
+    period: str = Field(
+        default="7_days",
+        pattern="^(today|3_days|7_days|30_days|custom)$",
+    )
+    from_date: date | None = Field(default=None, description="Required when `period=custom`.")
+    to_date: date | None = Field(default=None, description="Required when `period=custom`.")
+
+
 class CatalogSectionOut(BaseModel):
     """Per-section (بخش) aggregate — فرش / مبلمان / لوازم خانگی / کالای دیجیتال / سایر."""
 

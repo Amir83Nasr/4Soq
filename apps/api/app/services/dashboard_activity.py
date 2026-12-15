@@ -28,6 +28,7 @@ from app.services.cardex import (
     available_periods,
     invoice_date,
     jalali_date,
+    select_window,
     toman_from_rial,
 )
 from app.services.parsina_connection import resolve_parsina_settings
@@ -58,12 +59,22 @@ class DashboardActivityService:
         self._settings = settings
         self._transport = transport
 
-    def get(self, *, period: str) -> DashboardActivityOut:
+    def get(
+        self,
+        *,
+        period: str,
+        from_date: date | None = None,
+        to_date: date | None = None,
+        include_categories: bool = True,
+    ) -> DashboardActivityOut:
         today = (datetime.now(UTC) + TEHRAN_OFFSET).date()
         periods = available_periods(today=today)
-        window = next((item for item in periods if item.key == period), None)
-        if window is None:
-            raise ValueError("بازه داشبورد نامعتبر است")
+        window = select_window(
+            period,
+            periods=periods,
+            from_date=from_date,
+            to_date=to_date,
+        )
 
         catalog = self._products.activity_catalog()
         external_sections: dict[int, str] = {}
@@ -97,7 +108,9 @@ class DashboardActivityService:
                 configured=True,
                 sale_by_day=sale_by_day,
                 purchase_by_day=purchase_by_day,
-                categories=self._categories_from_totals(category_totals),
+                categories=(
+                    self._categories_from_totals(category_totals) if include_categories else []
+                ),
                 categories_partial=False,
             )
 
@@ -108,20 +121,31 @@ class DashboardActivityService:
         if not settings.is_configured:
             return self._empty(window, periods=periods, configured=False)
 
-        sale_invoices, purchase_invoices, sale_details = self._live_details(settings, window=window)
+        sale_invoices, purchase_invoices, sale_details = self._live_details(
+            settings,
+            window=window,
+            include_categories=include_categories,
+        )
         sale_by_day, purchase_by_day = self._daily_totals(sale_invoices, purchase_invoices)
+        categories = (
+            self._categories_from_details(
+                sale_details,
+                external_sections=external_sections,
+                sku_sections=sku_sections,
+            )
+            if include_categories
+            else []
+        )
         return self._payload(
             window,
             periods=periods,
             configured=True,
             sale_by_day=sale_by_day,
             purchase_by_day=purchase_by_day,
-            categories=self._categories_from_details(
-                sale_details,
-                external_sections=external_sections,
-                sku_sections=sku_sections,
+            categories=categories,
+            categories_partial=(
+                include_categories and len(self._active(sale_invoices)) > len(sale_details)
             ),
-            categories_partial=len(self._active(sale_invoices)) > len(sale_details),
         )
 
     # ── SOURCES ──────────────────────────────────────────────
@@ -135,10 +159,13 @@ class DashboardActivityService:
         settings: ParsinaSettings,
         *,
         window: CardexPeriod,
+        include_categories: bool,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[list[dict[str, Any]]]]:
         with ParsinaClient(settings, transport=self._transport) as client:
             sale_invoices = self._list(client, kind="sale", window=window)
             purchase_invoices = self._list(client, kind="purchase", window=window)
+            if not include_categories:
+                return sale_invoices, purchase_invoices, []
             details: list[list[dict[str, Any]]] = []
             for invoice in self._active(sale_invoices)[:MAX_DETAIL_INVOICES]:
                 invoice_id = integer(field(invoice, "id"))

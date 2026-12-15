@@ -97,6 +97,8 @@ def _listing(
     currency: str | None,
     fresh: bool,
     fetched_price: float | None = None,
+    in_stock: bool = True,
+    change: float | None = -1.2,
 ) -> CompetitorListingOut:
     now = datetime.now(UTC)
     return CompetitorListingOut(
@@ -110,9 +112,9 @@ def _listing(
         fetched_currency=currency,  # type: ignore[arg-type]
         effective_price=price if fresh else None,
         effective_currency=currency if fresh else None,  # type: ignore[arg-type]
-        effective_in_stock=True,
+        effective_in_stock=in_stock,
         price_is_fresh=fresh,
-        price_change_percent=-1.2 if fresh else None,
+        price_change_percent=change if fresh else None,
         created_at=now,
         updated_at=now,
     )
@@ -393,3 +395,130 @@ def test_report_routes_access(client: TestClient) -> None:
     login(client)
     assert client.delete(REPORT_URL.format(product_id=1)).status_code == 204
     assert client.delete(REPORT_URL.format(product_id=1)).status_code == 204
+
+
+def test_payload_compares_previous_period_and_includes_purchases() -> None:
+    entries = [
+        _sale(days_ago=1, quantity=10, amount=380_000_000, invoice_id=1),
+        _sale(days_ago=2, quantity=20, amount=760_000_000, invoice_id=2),
+        _sale(days_ago=40, quantity=10, amount=380_000_000, invoice_id=3),
+        _sale(days_ago=45, quantity=10, amount=380_000_000, invoice_id=4),
+        CardexEntryOut(
+            kind="purchase",
+            invoice_id=10,
+            invoice_date=TO_DATE - timedelta(days=5),
+            quantity=5,
+            net_price=150_000_000,
+        ),
+        CardexEntryOut(
+            kind="purchase",
+            invoice_id=11,
+            invoice_date=TO_DATE - timedelta(days=40),
+            quantity=5,
+            net_price=140_000_000,
+        ),
+    ]
+    cardex = ProductCardexOut(
+        product_id=1,
+        sku="TV-55",
+        period="custom",
+        from_date=TO_DATE - timedelta(days=59),
+        to_date=TO_DATE,
+        periods=PERIODS,
+        summary=CardexSummaryOut(sale_quantity=50, sale_amount=1_900_000_000),
+        entries=entries,
+        configured=True,
+    )
+    payload = build_analysis_payload(
+        product=_product(buy_price=None),
+        cardex=cardex,
+        listings=[
+            _listing(
+                listing_id=1,
+                store="digikala",
+                price=375_000_000,
+                currency="IRR",
+                fresh=True,
+                in_stock=True,
+            ),
+            _listing(
+                listing_id=2,
+                store="technolife",
+                price=38_000_000,
+                currency="IRT",
+                fresh=True,
+                in_stock=False,
+                change=-2.4,
+            ),
+        ],
+        app_env="test",
+    )
+
+    sales = payload["sales"]
+    assert sales["previous_available"] is True
+    assert sales["previous_30_days"] == {
+        "quantity": 20.0,
+        "amount_toman": 760_000_000,
+        "invoice_count": 2,
+    }
+    assert sales["change_quantity_percent"] == 50.0
+    assert sales["change_amount_percent"] == 50.0
+    assert sales["avg_unit_price_30d_toman"] == 38_000_000
+    assert len(sales["daily"]) == 30
+    active_day = next(point for point in sales["daily"] if point["quantity"] == 10)
+    assert active_day["amount_toman"] == 380_000_000
+
+    purchases = payload["purchases"]
+    assert purchases["available"] is True
+    assert purchases["last_30_days"] == {
+        "quantity": 5.0,
+        "amount_toman": 150_000_000,
+        "invoice_count": 1,
+    }
+    assert purchases["avg_unit_cost_30d_toman"] == 30_000_000
+    assert purchases["last_purchase"]["unit_cost_toman"] == 30_000_000
+    assert purchases["last_purchase"]["date"] == sales["daily"][-6]["date"]
+
+    market = payload["market"]
+    assert market["cheapest"] == {"store_label": "دیجی‌کالا", "price_toman": 37_500_000}
+    assert market["priciest"] == {"store_label": "تکنولایف", "price_toman": 38_000_000}
+    assert market["in_stock_count"] == 1
+    assert market["out_of_stock_count"] == 1
+    assert market["avg_change_percent"] == -1.8
+    assert market["margin_at_avg_percent"] == 20.5
+
+    notes = " ".join(payload["data_quality"]["notes"])
+    assert "دورهٔ قبل" not in notes
+    assert "داده فروش ۳۰ روز قبل در دسترس نیست" not in notes
+
+
+def test_payload_notes_missing_previous_sales_explicitly() -> None:
+    entries = [_sale(days_ago=1, quantity=5, amount=190_000_000, invoice_id=1)]
+    cardex = ProductCardexOut(
+        product_id=1,
+        sku="TV-55",
+        period="custom",
+        from_date=TO_DATE - timedelta(days=59),
+        to_date=TO_DATE,
+        periods=PERIODS,
+        summary=CardexSummaryOut(sale_quantity=5, sale_amount=190_000_000),
+        entries=entries,
+        configured=True,
+    )
+    payload = build_analysis_payload(
+        product=_product(),
+        cardex=cardex,
+        listings=[],
+        app_env="test",
+    )
+
+    assert payload["sales"]["previous_available"] is True
+    assert payload["sales"]["previous_30_days"] == {
+        "quantity": 0.0,
+        "amount_toman": 0,
+        "invoice_count": 0,
+    }
+    assert payload["sales"]["change_quantity_percent"] is None
+    assert payload["sales"]["change_amount_percent"] is None
+    notes = " ".join(payload["data_quality"]["notes"])
+    assert "در دورهٔ ۳۰ روزهٔ قبل فروشی ثبت نشده است" in notes

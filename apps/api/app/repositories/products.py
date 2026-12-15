@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
@@ -61,6 +61,15 @@ class ActivityCatalogRow(NamedTuple):
     main_group_name: str | None
     main_group_id: int | None
     stock_value: int
+
+
+class InventoryAlertRow(NamedTuple):
+    name: str
+    sku: str
+    stock: float
+    price: float
+    main_group_name: str | None
+    main_group_id: int | None
 
 
 def effective_competitor_price(since: datetime) -> Case:
@@ -329,6 +338,52 @@ class ProductRepository:
             "out": out_of_stock,
             "stock_value": int(row.stock_value or 0),
         }
+
+    def inventory_alerts(
+        self, *, threshold: int, limit: int
+    ) -> tuple[list[InventoryAlertRow], list[InventoryAlertRow]]:
+        """Low-stock and out-of-stock active products for the dashboard analysis."""
+        threshold = max(threshold, 0)
+        limit = max(limit, 1)
+        columns = (
+            Product.name,
+            Product.sku,
+            Product.stock,
+            Product.price,
+            Product.main_group_name,
+            Product.main_group_id,
+        )
+        low_rows = self._session.execute(
+            select(*columns)
+            .where(
+                Product.is_active.is_(True),
+                Product.stock > 0,
+                Product.stock <= threshold,
+            )
+            .order_by((Product.stock * Product.price).desc(), Product.name.asc())
+            .limit(limit)
+        ).all()
+        out_rows = self._session.execute(
+            select(*columns)
+            .where(Product.is_active.is_(True), Product.stock <= 0)
+            .order_by(Product.price.desc(), Product.name.asc())
+            .limit(limit)
+        ).all()
+
+        def convert(rows: Sequence[Any]) -> list[InventoryAlertRow]:
+            return [
+                InventoryAlertRow(
+                    name=str(row.name),
+                    sku=str(row.sku or ""),
+                    stock=float(row.stock or 0),
+                    price=float(row.price or 0),
+                    main_group_name=row.main_group_name,
+                    main_group_id=row.main_group_id,
+                )
+                for row in rows
+            ]
+
+        return convert(low_rows), convert(out_rows)
 
     def stock_by_group(self, *, limit: int) -> list[tuple[str, int, int]]:
         """Top groups by stock value — one row per display group.
