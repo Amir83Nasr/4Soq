@@ -1,9 +1,8 @@
 import Link from "next/link"
-import { Package, PackageX, Percent, TriangleAlert, Wallet } from "lucide-react"
+import { Package, PackageX, TriangleAlert } from "lucide-react"
 
 import { Card, CardContent } from "@workspace/ui/primitives/card"
 import { PersianNumber } from "@workspace/ui/persian/persian-number"
-import { Price } from "@workspace/ui/persian/price"
 import { cn } from "@workspace/ui/lib/utils"
 
 import type { DashboardOverview } from "@/lib/api"
@@ -53,27 +52,8 @@ function KpiLabel({
 }
 
 export function DashboardKpis({ overview, threshold }: DashboardKpisProps) {
-  const coveragePercent =
-    overview.appliance_total > 0
-      ? Math.round(
-          (overview.competitor_coverage / overview.appliance_total) * 100
-        )
-      : 0
   return (
-    <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-6">
-      <div className="col-span-2">
-        <KpiCard>
-          <KpiLabel icon={<Wallet className="size-4" aria-hidden="true" />}>
-            ارزش موجودی
-          </KpiLabel>
-          <Price
-            value={overview.stock_value}
-            className="text-xl font-bold sm:text-2xl"
-          />
-          <p className="text-xs text-muted-foreground">مجموع قیمت × موجودی</p>
-        </KpiCard>
-      </div>
-
+    <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-3">
       <Link
         href="/products"
         className={LINK_CARD_CLASS}
@@ -125,22 +105,6 @@ export function DashboardKpis({ overview, threshold }: DashboardKpisProps) {
           <p className="text-xs text-muted-foreground">موجودی صفر</p>
         </KpiCard>
       </Link>
-
-      <div className="col-span-2 lg:col-span-1">
-        <KpiCard>
-          <KpiLabel icon={<Percent className="size-4" aria-hidden="true" />}>
-            پوشش قیمت رقیب
-          </KpiLabel>
-          <p className="text-xl font-bold sm:text-2xl">
-            <PersianNumber value={coveragePercent} />٪
-          </p>
-          <p className="text-xs text-muted-foreground">
-            <PersianNumber value={overview.competitor_coverage} /> از{" "}
-            <PersianNumber value={overview.appliance_total} /> قلم کالای قابل
-            مقایسه
-          </p>
-        </KpiCard>
-      </div>
     </div>
   )
 }

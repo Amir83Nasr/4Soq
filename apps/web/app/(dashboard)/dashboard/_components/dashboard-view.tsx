@@ -30,9 +30,9 @@ function DashboardSkeleton() {
   return (
     <div className="flex flex-col gap-4">
       <Skeleton className="h-4 w-56" />
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-6">
-        {Array.from({ length: 5 }, (_, i) => (
-          <Card key={i} className={i === 0 ? "col-span-2" : undefined}>
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
+        {Array.from({ length: 3 }, (_, i) => (
+          <Card key={i}>
             <CardContent className="flex flex-col gap-2 p-5">
               <Skeleton className="h-8 w-24" />
               <Skeleton className="h-8 w-20" />
