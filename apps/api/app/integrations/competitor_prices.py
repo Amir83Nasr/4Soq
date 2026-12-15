@@ -436,28 +436,6 @@ def _decimal_or_none(value: object) -> Decimal | None:
     return amount
 
 
-# Schema.org / store-specific keys that carry the pre-discount (original)
-# price. JSON-LD ``price`` is the discounted selling price on the stores that
-# publish both, so an original-price key next to it wins when present.
-_ORIGINAL_PRICE_KEYS = (
-    "rrp_price",
-    "original_price",
-    "originalPrice",
-    "regular_price",
-    "regularPrice",
-    "compare_at_price",
-    "compareAtPrice",
-)
-
-
-def _offer_original_price(offer: dict[str, object]) -> Decimal | None:
-    for key in _ORIGINAL_PRICE_KEYS:
-        amount = _decimal_or_none(offer.get(key))
-        if amount is not None:
-            return amount
-    return None
-
-
 def _price_from_json_ld(html: str) -> FetchedPrice | None:
     parser = JsonLdParser()
     parser.feed(html)
@@ -476,10 +454,9 @@ def _price_from_json_ld(html: str) -> FetchedPrice | None:
                 currency = str(offer.get("priceCurrency", "")).upper()
                 if currency not in {"IRR", "IRT"}:
                     continue
-                # Original (pre-discount) price when the offer carries one;
-                # otherwise the selling price (no discount, or no separate
-                # original field published).
-                amount = _offer_original_price(offer) or _decimal_or_none(offer.get("price"))
+                # JSON-LD ``price`` is the discounted selling price on the
+                # stores that publish an original price next to it.
+                amount = _decimal_or_none(offer.get("price"))
                 if amount is None:
                     continue
                 availability = str(offer.get("availability", "")).lower()
@@ -532,16 +509,15 @@ def _next_data_payloads(html: str) -> list[dict[str, Any]]:
     return payloads
 
 
-def _technolife_original_price(html: str) -> FetchedPrice | None:
-    """Technolife's pre-discount price from ``__NEXT_DATA__`` (Toman values).
+def _technolife_next_data_price(html: str) -> FetchedPrice | None:
+    """Technolife's discounted price from ``__NEXT_DATA__`` (Toman values).
 
-    The JSON-LD offer carries only the discounted price (e.g. 51,500,000 for
-    the Eastcool TM-SB-445). The page's React-Query payload holds, per colour,
-    ``price`` (original) next to ``discounted_price`` — in
-    ``product_info.color_items`` and ``seller_items_component``. Take the
-    first colour's original price, preferring an available seller item.
-    Values are Toman mislabelled as IRR in JSON-LD, so normalise to IRT like
-    ``_parse_toman_labelled_irr``.
+    The page's React-Query payload holds, per colour, ``price`` (pre-discount)
+    next to ``discounted_price`` — in ``product_info.color_items`` and
+    ``seller_items_component``. Take the first colour's discounted price
+    (falling back to ``price`` when there is no discount), preferring an
+    available seller item. Values are Toman mislabelled as IRR in JSON-LD, so
+    normalise to IRT like ``_parse_toman_labelled_irr``.
     """
     for payload in _next_data_payloads(html):
         info = payload.get("product_info")
@@ -557,7 +533,9 @@ def _technolife_original_price(html: str) -> FetchedPrice | None:
                 if not isinstance(item, dict):
                     continue
                 entry = cast(dict[str, Any], item)
-                amount = _decimal_or_none(entry.get("price"))
+                amount = _decimal_or_none(entry.get("discounted_price")) or _decimal_or_none(
+                    entry.get("price")
+                )
                 if amount is None:
                     continue
                 if entry.get("available") in (0, False):
@@ -579,7 +557,9 @@ def _technolife_original_price(html: str) -> FetchedPrice | None:
                     if not isinstance(seller_item, dict):
                         continue
                     candidate = cast(dict[str, Any], seller_item)
-                    amount = _decimal_or_none(candidate.get("price"))
+                    amount = _decimal_or_none(
+                        candidate.get("discounted_price")
+                    ) or _decimal_or_none(candidate.get("price"))
                     if amount is not None:
                         available_stock: bool | None = (
                             True
@@ -638,11 +618,11 @@ def _parse_technolife(html: str) -> FetchedPrice | None:
     for «۱۱۲٬۹۰۰٬۰۰۰ تومان»). Dividing such values by 10 (IRR→toman) drops
     one zero, so normalise them to IRT at the source.
     """
-    # The JSON-LD offer is the discounted price; the __NEXT_DATA__ payload
-    # carries the original ``price`` next to ``discounted_price``. Prefer it.
-    original = _technolife_original_price(html)
-    if original is not None:
-        return original
+    # The __NEXT_DATA__ payload carries ``discounted_price`` next to the
+    # pre-discount ``price``; use the discounted value when available.
+    next_data = _technolife_next_data_price(html)
+    if next_data is not None:
+        return next_data
     result = _parse_toman_labelled_irr(html)
     if result is None and _technolife_out_of_stock(html):
         # Same shape as Digikala's out-of-stock response: a successful check
@@ -659,63 +639,18 @@ def _parse_toman_labelled_irr(html: str) -> FetchedPrice | None:
     return result
 
 
-class SofaRegularPriceParser(HTMLParser):
-    """Read Sofa Mobl's struck-through regular price (Toman).
-
-    Discounted pages show ``<span data-sofacat-regular-price>95,000,000</span>``
-    next to the selling price in ``data-sofacat-price``; the JSON-LD offer
-    carries only the discounted value. The first non-empty element with that
-    attribute is the pre-discount price (a later hidden copy mirrors it).
-    """
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self._capture = False
-        self._parts: list[str] = []
-        self.amount: Decimal | None = None
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if self.amount is not None or self._capture:
-            return
-        attributes = dict(attrs)
-        if "data-sofacat-regular-price" in attributes:
-            self._capture = True
-            self._parts = []
-
-    def handle_data(self, data: str) -> None:
-        if self._capture:
-            self._parts.append(data)
-
-    def handle_endtag(self, tag: str) -> None:
-        if not self._capture:
-            return
-        # Price text may contain nested markup; only the closing span ends it.
-        if tag == "span":
-            text = "".join(self._parts).strip()
-            self._capture = False
-            if text:
-                self.amount = _parse_display_amount(text)
-
-
-def _parse_display_amount(text: str) -> Decimal | None:
-    """Parse a displayed Toman amount («۹۵٬۰۰۰٬۰۰۰» / «95,000,000») to Decimal."""
-    normalised = text.translate(_PERSIAN_DIGITS).replace("٬", "").replace(",", "")
-    normalised = normalised.strip()
-    return _decimal_or_none(normalised) if normalised else None
-
-
 _SOFACAT_PRODUCT_DATA_RE = re.compile(
     r"window\.sofacatProductData\s*=\s*(\{.*?\});\s*</script>", re.DOTALL
 )
 
 
 def _sofa_variation_price(html: str) -> FetchedPrice | None:
-    """Regular price of the default variation from ``window.sofacatProductData``.
+    """Discounted price of the default variation from ``window.sofacatProductData``.
 
-    Variable Sofa products leave the server-rendered
-    ``data-sofacat-regular-price`` spans empty and fill prices in the browser
-    from this payload, where each variation has ``price`` (pre-discount) next
-    to ``sale_price`` (discounted). Values are Toman.
+    Variable Sofa products leave the server-rendered price spans empty and
+    fill prices in the browser from this payload, where each variation has
+    ``price`` (pre-discount) next to ``sale_price`` (discounted). Values are
+    Toman.
     """
     match = _SOFACAT_PRODUCT_DATA_RE.search(html)
     if match is None:
@@ -731,7 +666,7 @@ def _sofa_variation_price(html: str) -> FetchedPrice | None:
     if not entries:
         return None
     chosen = next((item for item in entries if item.get("is_default") is True), entries[0])
-    amount = _decimal_or_none(chosen.get("price")) or _decimal_or_none(chosen.get("sale_price"))
+    amount = _decimal_or_none(chosen.get("sale_price")) or _decimal_or_none(chosen.get("price"))
     if amount is None:
         return None
     stock = str(chosen.get("stock") or "").lower()
@@ -742,15 +677,10 @@ def _sofa_variation_price(html: str) -> FetchedPrice | None:
 def _parse_sofa(html: str) -> FetchedPrice | None:
     """Sofa Mobl publishes Toman values under an ``IRR`` label.
 
-    The JSON-LD offer is the discounted price; the pre-discount price lives in
-    the ``data-sofacat-regular-price`` element (simple products) or in the
-    variation payload of variable products.
+    The JSON-LD offer carries the discounted price for simple products; the
+    variation payload of variable products carries ``sale_price`` (discounted)
+    next to the pre-discount ``price``.
     """
-    parser = SofaRegularPriceParser()
-    parser.feed(html)
-    if parser.amount is not None:
-        in_stock = _price_from_json_ld(html)
-        return FetchedPrice(parser.amount, "IRT", in_stock.in_stock if in_stock else None)
     variation = _sofa_variation_price(html)
     if variation is not None:
         return variation
@@ -807,12 +737,14 @@ class DigifreshSizeParser(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = dict(attrs)
-        if tag == "label" and attributes.get("data-club-point"):
+        if tag == "label" and (
+            attributes.get("data-club-point") or attributes.get("data-regular-price")
+        ):
             # ``data-club-point`` is the discounted price WooCommerce shows;
             # ``data-regular-price`` (when the label carries it) is the
-            # pre-discount price. Prefer the regular price.
-            self._amount = _decimal_or_none(attributes.get("data-regular-price")) or (
-                _decimal_or_none(attributes.get("data-club-point"))
+            # pre-discount price. Prefer the discounted price.
+            self._amount = _decimal_or_none(attributes.get("data-club-point")) or (
+                _decimal_or_none(attributes.get("data-regular-price"))
             )
             self._in_label = True
             self._selected = "active" in (attributes.get("class") or "").split()
@@ -852,14 +784,14 @@ def _digifresh_size_options(html: str) -> list[DigifreshSize]:
 
 
 def _parse_digifresh(html: str, size_hint: str | None = None) -> FetchedPrice | None:
-    """Pick the pre-discount price of the size this link tracks.
+    """Pick the discounted price of the size this link tracks.
 
     The size chosen in the panel (or, when nothing is stored, the catalog
     product name) selects the matching option; otherwise the page's default
     size is used. Every option is returned in ``sizes`` so the panel can offer
     a selector and the user can correct a mismatch. Each option's amount is
-    its ``data-regular-price`` when present, else ``data-club-point`` (the
-    selling price WooCommerce publishes; equal when there is no discount).
+    its ``data-club-point`` (the selling price WooCommerce publishes), falling
+    back to ``data-regular-price`` (equal when there is no discount).
     """
     options = _digifresh_size_options(html)
     if options:
@@ -898,11 +830,11 @@ def _digikala_product_id(url: str) -> str | None:
 
 
 def _digikala_variant_price(variant: object) -> Decimal | None:
-    """Read a variant's original price (Rial): ``rrp_price`` before discount.
+    """Read a variant's discounted price (Rial): ``selling_price``.
 
     ``selling_price`` is the discounted price; ``rrp_price`` is the
     pre-discount price and equals it when there is no discount. Fall back to
-    ``selling_price`` so a variant without ``rrp_price`` still prices.
+    ``rrp_price`` so a variant without ``selling_price`` still prices.
     """
     if not isinstance(variant, dict):
         return None
@@ -910,8 +842,8 @@ def _digikala_variant_price(variant: object) -> Decimal | None:
     if not isinstance(price_map, dict):
         return None
     price_map = cast(dict[str, Any], price_map)
-    return _decimal_or_none(price_map.get("rrp_price")) or _decimal_or_none(
-        price_map.get("selling_price")
+    return _decimal_or_none(price_map.get("selling_price")) or _decimal_or_none(
+        price_map.get("rrp_price")
     )
 
 

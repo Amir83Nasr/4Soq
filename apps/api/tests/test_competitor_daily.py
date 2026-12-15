@@ -229,9 +229,9 @@ def test_digifresh_price_follows_product_size(hint: str | None, expected: Decima
     ]
 
 
-def test_digifresh_discounted_label_returns_regular_price() -> None:
-    # data-regular-price is the pre-discount price; data-club-point is the
-    # discounted selling price WooCommerce publishes for the size.
+def test_digifresh_discounted_label_returns_discounted_price() -> None:
+    # data-club-point is the discounted selling price WooCommerce publishes for
+    # the size; data-regular-price is the pre-discount price.
     html = (
         '<label class="color active" data-club-point="25040000" '
         'data-regular-price="27000000">'
@@ -239,8 +239,8 @@ def test_digifresh_discounted_label_returns_regular_price() -> None:
     )
     result = prices._parse_digifresh(html, "۶متری")
     assert result is not None
-    assert result.amount == Decimal("27000000")
-    assert result.sizes[0].amount == Decimal("27000000")
+    assert result.amount == Decimal("25040000")
+    assert result.sizes[0].amount == Decimal("25040000")
 
 
 def test_digifresh_non_discounted_label_keeps_club_point() -> None:

@@ -422,7 +422,7 @@ def test_technolife_available_page_keeps_parsed_offer() -> None:
     assert prices._parse_technolife(page) == FetchedPrice(Decimal("112900000"), "IRT", True)
 
 
-def test_technolife_discounted_page_returns_original_price() -> None:
+def test_technolife_discounted_page_returns_discounted_price() -> None:
     """Reported case: JSON-LD 51,500,000 (discounted) vs __NEXT_DATA__ 55,900,000."""
     page = (
         '<html><script type="application/ld+json">'
@@ -440,7 +440,7 @@ def test_technolife_discounted_page_returns_original_price() -> None:
         "}}}]}}}}"
         "</script></html>"
     )
-    assert prices._parse_technolife(page) == FetchedPrice(Decimal("55900000"), "IRT", True)
+    assert prices._parse_technolife(page) == FetchedPrice(Decimal("51500000"), "IRT", True)
 
 
 def test_technolife_non_discounted_page_returns_single_price() -> None:
@@ -459,27 +459,27 @@ def test_technolife_non_discounted_page_returns_single_price() -> None:
     assert prices._parse_technolife(page) == FetchedPrice(Decimal("51500000"), "IRT", True)
 
 
-def test_json_ld_offer_prefers_original_price_over_discounted() -> None:
+def test_json_ld_offer_prefers_discounted_price_over_original() -> None:
     page = (
         '<html><script type="application/ld+json">'
         '{"@type":"Product","offers":{"price":"27000000","rrp_price":"30000000",'
         '"priceCurrency":"IRR","availability":"https://schema.org/InStock"}}'
         "</script></html>"
     )
-    assert _price_from_html(page) == FetchedPrice(Decimal("30000000"), "IRR", True)
+    assert _price_from_html(page) == FetchedPrice(Decimal("27000000"), "IRR", True)
     # No discount: rrp absent, the single selling price is used as-is.
     assert _price_from_html(_page("42500000", "IRT", "InStock")) == FetchedPrice(
         Decimal("42500000"), "IRT", True
     )
 
 
-def test_sofa_discounted_page_returns_regular_price() -> None:
+def test_sofa_discounted_page_returns_discounted_price() -> None:
     page = _page("64000000", "IRR", "InStock")[: -len("</html>")]
     page += (
         "<span data-sofacat-regular-price>95,000,000</span>"
         "<h5 data-sofacat-price>64,000,000</h5></html>"
     )
-    assert prices._parse_sofa(page) == FetchedPrice(Decimal("95000000"), "IRT", True)
+    assert prices._parse_sofa(page) == FetchedPrice(Decimal("64000000"), "IRT", True)
 
 
 def test_sofa_non_discounted_page_keeps_offer_price() -> None:
@@ -487,7 +487,7 @@ def test_sofa_non_discounted_page_keeps_offer_price() -> None:
     assert prices._parse_sofa(page) == FetchedPrice(Decimal("64000000"), "IRT", True)
 
 
-def test_sofa_variable_product_uses_default_variation_regular_price() -> None:
+def test_sofa_variable_product_uses_default_variation_discounted_price() -> None:
     """Variable products leave the regular-price span empty; their payload wins."""
     page = _page("402400000", "IRR", "InStock")[: -len("</html>")]
     page += (
@@ -499,7 +499,7 @@ def test_sofa_variable_product_uses_default_variation_regular_price() -> None:
         '"is_on_sale":true,"stock":"in_stock","is_default":false}'
         "]};</script></html>"
     )
-    assert prices._parse_sofa(page) == FetchedPrice(Decimal("576100000"), "IRT", True)
+    assert prices._parse_sofa(page) == FetchedPrice(Decimal("402400000"), "IRT", True)
 
 
 def test_sofa_fetch_reads_past_the_head_for_variation_prices(monkeypatch: MonkeyPatch) -> None:
@@ -526,7 +526,7 @@ def test_sofa_fetch_reads_past_the_head_for_variation_prices(monkeypatch: Monkey
         "sofa", "https://sofamobl.com/product/mbl-klasyk-mdl-ampryal-asl-10-nfrh/"
     )
     assert seen["early_exit"] is False
-    assert result.amount == Decimal("576100000")
+    assert result.amount == Decimal("402400000")
 
 
 def _stub_settings(monkeypatch: MonkeyPatch, interval: float = 0.0) -> None:
@@ -606,9 +606,9 @@ def test_digikala_product_id_is_extracted_from_url() -> None:
 def test_digikala_api_marketable_and_out_of_stock(monkeypatch: MonkeyPatch) -> None:
     _stub_settings(monkeypatch)
     _stub_digikala_api(monkeypatch, _FakeApiResponse(200, _marketable_payload()))
-    # rrp_price (30,000,000) is the pre-discount price; selling_price (27,000,000)
-    # is the discounted price and must not be stored.
-    assert prices._fetch_digikala_api("16621422") == FetchedPrice(Decimal("30000000"), "IRR", True)
+    # selling_price (27,000,000) is the discounted price; rrp_price (30,000,000)
+    # is the pre-discount price and must not be stored.
+    assert prices._fetch_digikala_api("16621422") == FetchedPrice(Decimal("27000000"), "IRR", True)
     out_of_stock = {
         "status": 200,
         "data": {"product": {"id": 111111, "status": "out_of_stock", "default_variant": []}},
