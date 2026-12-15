@@ -51,6 +51,7 @@ from app.schemas.parsina import (
 )
 from app.schemas.reports import (
     ReportAnalysisIn,
+    ReportBreakdownOut,
     ReportInvoiceOut,
     ReportKind,
     ReportLineOut,
@@ -98,6 +99,7 @@ __all__ = [
     "ParsinaConnectionOut",
     "ProductCardexOut",
     "ReportAnalysisIn",
+    "ReportBreakdownOut",
     "ReportInvoiceOut",
     "ReportKind",
     "ReportLineOut",

@@ -23,6 +23,7 @@ from app.core.persian_format import (
     format_percent,
     to_persian_digits,
 )
+from app.core.top_groups import TopGroup
 from app.core.top_groups import brand_of as _brand_of
 from app.core.top_groups import top_group_of as _top_group
 from app.models import CompetitorListing, Product
@@ -601,6 +602,7 @@ class ExportService:
         from_date: date | None,
         to_date: date | None,
         sale_type_id: int | None,
+        top_group: TopGroup | None,
         q: str,
         view: ReportView,
     ) -> StreamingResponse:
@@ -611,6 +613,7 @@ class ExportService:
             from_date=from_date,
             to_date=to_date,
             sale_type_id=sale_type_id,
+            top_group=top_group,
             q=q,
             view=view,
         )

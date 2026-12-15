@@ -17,11 +17,13 @@ from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any, cast
 
 from app.core.config import ParsinaSettings, get_parsina_settings, get_settings
+from app.core.top_groups import TopGroup, top_group_of
 from app.integrations.parsina import ParsinaClient, ParsinaError, field, integer
 from app.integrations.report_demo import demo_report_invoices
 from app.repositories import ProductRepository, SaleTypeRepository
 from app.schemas import (
     CardexPeriod,
+    ReportBreakdownOut,
     ReportInvoiceOut,
     ReportKind,
     ReportLineOut,
@@ -39,6 +41,11 @@ from app.services.cardex import (
     select_window,
     toman_from_rial,
 )
+from app.services.invoice_amounts import (
+    allocate_invoice_line_amounts,
+    invoice_net_total_rial,
+    line_net_rial,
+)
 from app.services.parsina_connection import resolve_parsina_settings
 
 if TYPE_CHECKING:
@@ -51,6 +58,8 @@ log = logging.getLogger("charsooq.reports")
 # shortcut: product rows cover the first 200 invoices of the window, widen by
 # storing aggregated invoice lines during sync if larger windows need exact rows.
 MAX_DETAIL_INVOICES = 200
+OTHER_CATEGORY = "سایر"
+UNKNOWN_MODEL = "نامشخص"
 
 
 def _quantity(raw: Any) -> float:
@@ -109,6 +118,45 @@ def aggregate_products(invoices: list[ReportInvoiceOut]) -> list[ReportProductOu
     ]
 
 
+def aggregate_breakdown(
+    invoices: list[ReportInvoiceOut],
+    *,
+    external_categories: dict[int, str],
+    sku_categories: dict[str, str],
+) -> list[ReportBreakdownOut]:
+    """Split scanned line amounts by catalog category and sale/purchase model.
+
+    Categories and models are ordered by their report amount, highest first, so
+    the chart's legend and axis stay stable for the same filtered report.
+    """
+    grouped: dict[tuple[str, str], int] = {}
+    category_totals: dict[str, int] = {}
+    model_totals: dict[str, int] = {}
+    for invoice in invoices:
+        model = invoice.sale_type_title or UNKNOWN_MODEL
+        for line in invoice.lines:
+            category = (
+                (external_categories.get(line.good_id) if line.good_id is not None else None)
+                or (sku_categories.get(line.sku) if line.sku else None)
+                or OTHER_CATEGORY
+            )
+            amount = line.amount
+            if amount <= 0:
+                continue
+            grouped[(category, model)] = grouped.get((category, model), 0) + amount
+            category_totals[category] = category_totals.get(category, 0) + amount
+            model_totals[model] = model_totals.get(model, 0) + amount
+    categories = sorted(category_totals, key=lambda item: (-category_totals[item], item))
+    models = sorted(model_totals, key=lambda item: (-model_totals[item], item))
+    rows: list[ReportBreakdownOut] = []
+    for category in categories:
+        for model in models:
+            amount = grouped.get((category, model), 0)
+            if amount > 0:
+                rows.append(ReportBreakdownOut(category=category, model=model, amount=amount))
+    return rows
+
+
 class ReportService:
     def __init__(
         self,
@@ -131,6 +179,7 @@ class ReportService:
         from_date: date | None = None,
         to_date: date | None = None,
         sale_type_id: int | None = None,
+        top_group: TopGroup | None = None,
         q: str = "",
         view: ReportView = "invoice",
     ) -> ReportOut:
@@ -152,9 +201,20 @@ class ReportService:
             sale_type_id=sale_type_id if kind == "sale" else None,
         )
 
+        if top_group is not None:
+            invoices = self._filter_top_group(invoices, top_group)
+
         needle = q.strip()
         filtered = [invoice for invoice in invoices if self._matches(invoice, needle)]
         products = aggregate_products(filtered)
+        breakdown: list[ReportBreakdownOut] = []
+        if any(invoice.lines for invoice in filtered):
+            external_categories, sku_categories = self._category_lookup()
+            breakdown = aggregate_breakdown(
+                filtered,
+                external_categories=external_categories,
+                sku_categories=sku_categories,
+            )
         options = self._sale_type_options(kind, titles, invoices)
         totals = ReportTotalsOut(
             amount=sum(invoice.amount for invoice in filtered),
@@ -175,6 +235,7 @@ class ReportService:
             totals=totals,
             invoices=filtered if view == "invoice" else [],
             products=products if view == "product" else [],
+            breakdown=breakdown,
         )
 
     # ── SOURCES ──────────────────────────────────────────────
@@ -265,7 +326,15 @@ class ReportService:
         kind: str,
         titles: dict[int, str],
     ) -> ReportInvoiceOut:
-        lines = [self._line(line) for line in details]
+        net_total = invoice_net_total_rial(invoice)
+        line_amounts = allocate_invoice_line_amounts(
+            [line_net_rial(line) for line in details],
+            net_total_rial=net_total,
+        )
+        lines = [
+            self._line(line, amount=amount)
+            for line, amount in zip(details, line_amounts, strict=True)
+        ]
         sale_type_id = integer(field(invoice, "SaleTypeId"))
         sale_type_title = titles.get(sale_type_id) if sale_type_id is not None else None
         counterparty = (
@@ -285,17 +354,71 @@ class ReportService:
         )
 
     @staticmethod
-    def _line(line: dict[str, Any]) -> ReportLineOut:
+    def _line(line: dict[str, Any], *, amount: int) -> ReportLineOut:
         sku = _title(field(line, "goodcode", "goodCode"))
         return ReportLineOut(
             good_id=integer(field(line, "goodid", "goodId")),
             sku=sku,
             name=_title(field(line, "goodname", "goodName")) or sku or "—",
             quantity=_quantity(field(line, "TotalCount", "Count")),
-            amount=toman_from_rial(field(line, "NetPrice", "PriceAfterOff", "TotalPrice")),
+            amount=amount,
         )
 
     # ── HELPERS ──────────────────────────────────────────────
+
+    def _category_lookup(self) -> tuple[dict[int, str], dict[str, str]]:
+        """Product external id and SKU → catalog category (دسته‌بندی)."""
+        external: dict[int, str] = {}
+        sku: dict[str, str] = {}
+        for row in self._products.activity_catalog():
+            section = top_group_of(row.main_group_name, row.main_group_id)
+            if section is None:
+                continue
+            if row.external_id is not None:
+                external[row.external_id] = section
+            if row.sku:
+                sku[row.sku] = section
+        return external, sku
+
+    def _filter_top_group(
+        self, invoices: list[ReportInvoiceOut], top_group: TopGroup
+    ) -> list[ReportInvoiceOut]:
+        """Keep only lines whose catalog section matches; drop empty invoices."""
+        external_sections, sku_sections = self._category_lookup()
+
+        filtered: list[ReportInvoiceOut] = []
+        for invoice in invoices:
+            lines = [
+                line
+                for line in invoice.lines
+                if self._line_section(line, external_sections, sku_sections) == top_group
+            ]
+            if not lines:
+                continue
+            filtered.append(
+                invoice.model_copy(
+                    update={
+                        "lines": lines,
+                        "quantity": sum(line.quantity for line in lines),
+                        "amount": sum(line.amount for line in lines),
+                    }
+                )
+            )
+        return filtered
+
+    @staticmethod
+    def _line_section(
+        line: ReportLineOut,
+        external_sections: dict[int, str],
+        sku_sections: dict[str, str],
+    ) -> str | None:
+        if line.good_id is not None:
+            section = external_sections.get(line.good_id)
+            if section is not None:
+                return section
+        if line.sku:
+            return sku_sections.get(line.sku.strip())
+        return None
 
     @staticmethod
     def _matches(invoice: ReportInvoiceOut, needle: str) -> bool:

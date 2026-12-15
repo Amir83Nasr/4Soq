@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_db_readonly, require_user
 from app.api.openapi import UNAUTHORIZED, VALIDATION_ERROR
+from app.core.top_groups import TopGroup
 from app.models import Admin
 from app.schemas import ReportKind, ReportOut, ReportView
 from app.services import ReportService
@@ -22,10 +23,15 @@ router = APIRouter(tags=["Reports"], responses={401: UNAUTHORIZED})
     description=(
         "Invoice report for one window (presets or a custom range of at most 90 "
         "days). `kind=sale` supports `sale_type_id`; `kind=purchase` ignores it. "
+        "`top_group` keeps only invoice lines whose product belongs to that catalog "
+        "section; totals then cover those lines. "
         "`view=invoice` returns invoice headers with product lines, `view=product` "
-        "aggregates the same lines per product. Amounts are integer Toman. "
+        "aggregates the same lines per product. `breakdown` splits the scanned "
+        "line amounts by catalog category and sale/purchase model. Amounts are "
+        "integer Toman. "
         "`partial` is true when the detail scan hit its cap; totals stay "
-        "header-based. Search matches invoice number, counterparty, sale type, "
+        "header-based unless `top_group` restricts the report to scanned lines. "
+        "Search matches invoice number, counterparty, sale type, "
         "product name, and SKU."
     ),
     responses={422: VALIDATION_ERROR},
@@ -45,6 +51,10 @@ def get_report(
         description="Inclusive ISO end; required with `period=custom`.",
     ),
     sale_type_id: int | None = Query(default=None, ge=1),
+    top_group: TopGroup | None = Query(  # noqa: B008
+        default=None,
+        description="Catalog section filter (فرش، مبلمان، لوازم خانگی، کالای دیجیتال).",
+    ),
     q: str = Query(default="", max_length=200),
     view: ReportView = Query(default="invoice"),  # noqa: B008
     _user: Admin = Depends(require_user),  # noqa: B008
@@ -57,6 +67,7 @@ def get_report(
             from_date=from_date,
             to_date=to_date,
             sale_type_id=sale_type_id,
+            top_group=top_group,
             q=q,
             view=view,
         )

@@ -168,6 +168,10 @@ def export_report_csv(
         description="Inclusive ISO end; required with `period=custom`.",
     ),
     sale_type_id: int | None = Query(default=None, ge=1),
+    top_group: TopGroup | None = Query(  # noqa: B008
+        default=None,
+        description="Catalog section filter (فرش، مبلمان، لوازم خانگی، کالای دیجیتال).",
+    ),
     q: str = Query(default="", max_length=200),
     view: ReportView = Query(default="invoice"),  # noqa: B008
     _user: Admin = Depends(require_user),  # noqa: B008
@@ -180,6 +184,7 @@ def export_report_csv(
             from_date=from_date,
             to_date=to_date,
             sale_type_id=sale_type_id,
+            top_group=top_group,
             q=q,
             view=view,
         )

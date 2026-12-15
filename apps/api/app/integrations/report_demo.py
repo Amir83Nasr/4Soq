@@ -90,11 +90,21 @@ def demo_report_invoices(
             details: list[dict[str, Any]] = []
             for product in invoice_rng.sample(products, k=line_count):
                 quantity = invoice_rng.randint(1, 10) if sale else invoice_rng.randint(2, 20)
-                base = max(float(product.price or 0), BASE_PRICE_TOMAN)
+                # The catalog price is VAT-inclusive; invoice lines start from
+                # the pre-VAT shelf price and carry the product's VAT rate as
+                # their linear addition, matching Parsina's `AdditionPercent`.
+                base = max(
+                    float(product.price_without_vat or 0) or float(product.price or 0),
+                    BASE_PRICE_TOMAN,
+                )
+                vat_percent = float(product.vat_percent)
                 # Sales sit near the shelf price; purchases come in below it.
                 unit = base * (
                     invoice_rng.uniform(0.97, 1.06) if sale else invoice_rng.uniform(0.72, 0.9)
                 )
+                unit_rial = int(round(unit * 10))
+                total_rial = unit_rial * quantity
+                addition_rial = int(round(total_rial * vat_percent / 100))
                 details.append(
                     {
                         "goodid": product.external_id,
@@ -102,7 +112,14 @@ def demo_report_invoices(
                         "goodname": product.name,
                         "TotalCount": quantity,
                         # Parsina money is rial; the report service converts once.
-                        "NetPrice": int(unit * quantity * 10),
+                        "UnitPrice": unit_rial,
+                        "TotalPrice": total_rial,
+                        "LinearOffPercent": 0,
+                        "LinearOffPrice": 0,
+                        "PriceAfterOff": total_rial,
+                        "AdditionPercent": vat_percent,
+                        "AdditionPrice": addition_rial,
+                        "NetPrice": total_rial + addition_rial,
                     }
                 )
             counterparty = invoice_rng.choice(SALE_CUSTOMERS if sale else PURCHASE_SUPPLIERS)
@@ -116,6 +133,9 @@ def demo_report_invoices(
                     "SaleTypeId": type_id,
                     "SaleTerms": type_title,
                     "NetTotal": sum(line["NetPrice"] for line in details),
+                    "Ezafat": 0,
+                    "Kosoorat": 0,
+                    "TotalLinearAdditions": sum(line["AdditionPrice"] for line in details),
                     # Sale invoices carry the customer; purchases the supplier.
                     "BuyerName" if sale else "SellerName": counterparty,
                     "Details": details,

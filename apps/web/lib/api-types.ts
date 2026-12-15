@@ -401,6 +401,12 @@ export interface ReportSaleType {
   title: string
 }
 
+export interface ReportBreakdownRow {
+  category: string
+  model: string
+  amount: number
+}
+
 export interface ReportTotals {
   amount: number
   quantity: number
@@ -423,6 +429,8 @@ export interface ReportOut {
   totals: ReportTotals
   invoices: ReportInvoice[]
   products: ReportProduct[]
+  /** Scanned line amounts split by catalog category and sale/purchase model. */
+  breakdown: ReportBreakdownRow[]
 }
 
 /** Filters shared by the report page, export, and AI analysis. */
@@ -431,8 +439,16 @@ export interface ReportFilters {
   from_date?: string
   to_date?: string
   sale_type_id?: number
+  top_group?: TopGroup
   q?: string
   view?: ReportView
+}
+
+/** Window shared by the dashboard activity chart and its AI analysis. */
+export interface DashboardAnalysisFilters {
+  period: CardexPeriodKey
+  from_date?: string
+  to_date?: string
 }
 
 export interface CompetitorSyncStatus {

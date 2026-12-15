@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -15,9 +15,11 @@ from sqlalchemy.orm import Session
 
 from app.core.config import ParsinaSettings
 from app.core.database import get_engine
+from app.integrations.report_demo import demo_report_invoices
 from app.models import Product, SaleType
+from app.schemas import ReportInvoiceOut, ReportLineOut
 from app.services.cardex import TEHRAN_OFFSET, _jalali
-from app.services.reports import ReportAnalysisService, ReportService
+from app.services.reports import ReportAnalysisService, ReportService, aggregate_breakdown
 from tests.helpers import login, login_as, login_owner
 
 REPORT_SETTINGS = ParsinaSettings(
@@ -43,8 +45,9 @@ def session(client: TestClient) -> Iterator[Session]:
 class ReportParsina:
     """Two sale invoices today; the first has two product lines."""
 
-    def __init__(self, today: str) -> None:
+    def __init__(self, today: str, *, vat_rial: int = 0) -> None:
         self.today = today
+        self.vat_rial = vat_rial
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/Account"):
@@ -61,7 +64,7 @@ class ReportParsina:
                             "BuyerName": "مشتری الف",
                             "SaleTypeId": 1,
                             "SaleTerms": "نقدی",
-                            "NetTotal": 200_000,
+                            "NetTotal": 200_000 + self.vat_rial,
                             "IsCancel": False,
                         },
                         {
@@ -152,6 +155,7 @@ def _seed_products(session: Session) -> None:
                 price=Decimal(100),
                 stock=Decimal(1),
                 external_id=42,
+                main_group_name="فرش دستباف",
             ),
             Product(
                 name="یخچال",
@@ -159,6 +163,7 @@ def _seed_products(session: Session) -> None:
                 price=Decimal(200),
                 stock=Decimal(1),
                 external_id=99,
+                main_group_name="لوازم خانگی سامسونگ",
             ),
         ]
     )
@@ -179,6 +184,7 @@ def test_report_requires_custom_range(client: TestClient) -> None:
 
 def test_report_live_invoices_products_and_filters(client: TestClient, session: Session) -> None:
     _seed_sale_types(session)
+    _seed_products(session)
     today = (datetime.now(UTC) + TEHRAN_OFFSET).date()
     service = ReportService(
         session,
@@ -205,6 +211,11 @@ def test_report_live_invoices_products_and_filters(client: TestClient, session: 
     ]
     # The invoice view deliberately leaves the product table empty.
     assert report.products == []
+    assert [(row.category, row.model, row.amount) for row in report.breakdown] == [
+        ("فرش", "نقدی", 12_000),
+        ("فرش", "۶ ماهه", 10_000),
+        ("لوازم خانگی", "نقدی", 8_000),
+    ]
 
     products = service.get(kind="sale", period="today", view="product")
     assert [(p.sku, p.quantity, p.amount, p.invoice_count) for p in products.products] == [
@@ -220,6 +231,96 @@ def test_report_live_invoices_products_and_filters(client: TestClient, session: 
 
     searched = service.get(kind="sale", period="today", q="یخچال", view="invoice")
     assert [invoice.number for invoice in searched.invoices] == [11]
+
+    carpets = service.get(kind="sale", period="today", top_group="فرش", view="invoice")
+    assert [invoice.number for invoice in carpets.invoices] == [11, 12]
+    assert carpets.invoices[0].amount == 12_000
+    assert [(line.name, line.quantity, line.amount) for line in carpets.invoices[0].lines] == [
+        ("فرش", 2, 12_000)
+    ]
+    assert (carpets.totals.amount, carpets.totals.quantity) == (22_000, 3)
+    assert (carpets.totals.invoice_count, carpets.totals.product_count) == (2, 1)
+    assert [(row.category, row.model, row.amount) for row in carpets.breakdown] == [
+        ("فرش", "نقدی", 12_000),
+        ("فرش", "۶ ماهه", 10_000),
+    ]
+
+    carpet_products = service.get(kind="sale", period="today", top_group="فرش", view="product")
+    assert [(p.sku, p.quantity, p.amount, p.invoice_count) for p in carpet_products.products] == [
+        ("X-1", 3, 22_000, 2)
+    ]
+
+    furniture = service.get(kind="sale", period="today", top_group="مبلمان", view="invoice")
+    assert furniture.invoices == []
+    assert furniture.totals.amount == 0
+
+
+def test_report_applies_invoice_level_vat_to_lines_and_products(
+    client: TestClient, session: Session
+) -> None:
+    """Footer VAT (`NetTotal` above the line sum) reaches every line proportionally."""
+    _seed_sale_types(session)
+    _seed_products(session)
+    today = (datetime.now(UTC) + TEHRAN_OFFSET).date()
+    service = ReportService(
+        session,
+        settings=REPORT_SETTINGS,
+        transport=httpx.MockTransport(ReportParsina(_jalali(today), vat_rial=20_000)),
+    )
+
+    report = service.get(kind="sale", period="today", view="invoice")
+    first = report.invoices[0]
+    assert first.amount == 22_000
+    assert [(line.name, line.amount) for line in first.lines] == [
+        ("فرش", 13_200),
+        ("یخچال", 8_800),
+    ]
+    assert sum(line.amount for line in first.lines) == first.amount
+    assert report.totals.amount == 32_000
+
+    products = service.get(kind="sale", period="today", view="product")
+    assert [(p.sku, p.amount) for p in products.products] == [
+        ("X-1", 23_200),
+        ("Y-1", 8_800),
+    ]
+    assert sum(row.amount for row in report.breakdown) == 32_000
+
+
+def test_report_demo_invoices_carry_product_vat() -> None:
+    product = Product(
+        name="کالای دارای ارزش افزوده",
+        sku="VAT-1",
+        price=Decimal(110),
+        stock=Decimal(1),
+        extra=Decimal(10),
+        external_id=7,
+    )
+    invoices = demo_report_invoices(
+        kind="sale",
+        from_date=date(2026, 11, 26),
+        to_date=date(2026, 11, 26),
+        products=[product],
+        sale_types=[],
+    )
+    assert invoices
+    for invoice in invoices:
+        line = invoice["Details"][0]
+        assert line["AdditionPercent"] == 10.0
+        assert line["AdditionPrice"] == round(line["TotalPrice"] * 0.1)
+        assert line["NetPrice"] == line["TotalPrice"] + line["AdditionPrice"]
+        assert invoice["NetTotal"] == line["NetPrice"]
+        assert invoice["TotalLinearAdditions"] == line["AdditionPrice"]
+
+
+def test_report_breakdown_buckets_unknown_category_and_model() -> None:
+    invoice = ReportInvoiceOut(
+        id=1,
+        quantity=1,
+        amount=500,
+        lines=[ReportLineOut(name="ناشناس", quantity=1, amount=500)],
+    )
+    rows = aggregate_breakdown([invoice], external_categories={}, sku_categories={})
+    assert [(row.category, row.model, row.amount) for row in rows] == [("سایر", "نامشخص", 500)]
 
 
 def test_report_unconfigured_is_a_valid_empty_page(client: TestClient, session: Session) -> None:
@@ -257,6 +358,12 @@ def test_report_demo_data_and_csv_export(
     # half-up rounding of each rial line.
     total = sum(product["amount"] for product in product_view["products"])
     assert abs(total - body["totals"]["amount"]) <= 10
+
+    breakdown = body["breakdown"]
+    assert breakdown
+    assert sum(row["amount"] for row in breakdown) == total
+    assert {row["category"] for row in breakdown} <= {"فرش", "لوازم خانگی"}
+    assert {row["model"] for row in breakdown} <= {"نقدی", "۶ ماهه"}
 
     csv = client.get(
         "/api/v1/exports/reports/sale.csv",

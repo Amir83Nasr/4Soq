@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.core.top_groups import TopGroup
 from app.schemas.parsina import CardexPeriod
 
 ReportKind = Literal["sale", "purchase"]
@@ -57,6 +58,16 @@ class ReportSaleTypeOut(BaseModel):
     title: str
 
 
+class ReportBreakdownOut(BaseModel):
+    """One category × sale/purchase model cell of the report amount split."""
+
+    category: str = Field(description="Catalog category (دسته‌بندی) or «سایر».")
+    model: str = Field(
+        description="Sale type (sales) or purchase terms (purchases); «نامشخص» when missing."
+    )
+    amount: int = Field(ge=0, description="Net line amount in Toman.")
+
+
 class ReportTotalsOut(BaseModel):
     amount: int = Field(ge=0, description="Invoice net totals in Toman.")
     quantity: float = Field(ge=0, description="Sum of the scanned line quantities.")
@@ -93,6 +104,10 @@ class ReportOut(BaseModel):
         default_factory=list,
         description="Filled when `view=product`.",
     )
+    breakdown: list[ReportBreakdownOut] = Field(
+        default_factory=list,
+        description="Scanned line amounts split by catalog category and sale/purchase model.",
+    )
 
 
 class ReportAnalysisIn(BaseModel):
@@ -105,5 +120,6 @@ class ReportAnalysisIn(BaseModel):
     from_date: date_type | None = Field(default=None, description="Required when `period=custom`.")
     to_date: date_type | None = Field(default=None, description="Required when `period=custom`.")
     sale_type_id: int | None = Field(default=None, ge=1)
+    top_group: TopGroup | None = None
     q: str = Field(default="", max_length=200)
     view: ReportView = "invoice"

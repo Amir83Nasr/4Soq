@@ -53,6 +53,7 @@ import {
   type ReportKind,
   type ReportOut,
   type ReportView,
+  type TopGroup,
 } from "@/lib/api"
 import { leaveToLogin } from "@/lib/auth-navigation"
 import { downloadFile } from "@/lib/download"
@@ -62,11 +63,13 @@ import {
   type CustomRange,
 } from "@/components/reports/period-range-picker"
 import { useSession } from "@/components/auth/session-provider"
+import { TOP_GROUPS, isTopGroup } from "@/lib/top-groups"
 import {
   DataTableToolbar,
   SearchInput,
 } from "@/components/data/data-table-toolbar"
 import { ReportAIAnalysis } from "./report-ai-analysis"
+import { ReportBreakdownChart } from "./report-breakdown-chart"
 const SEARCH_DEBOUNCE_MS = 400
 
 function isoDayToJalali(iso: string): JalaliParts {
@@ -251,6 +254,7 @@ export function ReportDetail({
   const [period, setPeriod] = useState<CardexPeriodKey>("30_days")
   const [customRange, setCustomRange] = useState<CustomRange | null>(null)
   const [saleTypeId, setSaleTypeId] = useState<number | null>(initialSaleTypeId)
+  const [topGroup, setTopGroup] = useState<TopGroup | null>(null)
   const [query, setQuery] = useState("")
   const [debouncedQuery, setDebouncedQuery] = useState("")
   // Purchases are usually reviewed per product; sales per invoice.
@@ -279,10 +283,11 @@ export function ReportDetail({
       from_date: period === "custom" ? customRange?.from : undefined,
       to_date: period === "custom" ? customRange?.to : undefined,
       sale_type_id: saleTypeId ?? undefined,
+      top_group: topGroup ?? undefined,
       q: debouncedQuery,
       view,
     }),
-    [period, customRange, saleTypeId, debouncedQuery, view]
+    [period, customRange, saleTypeId, topGroup, debouncedQuery, view]
   )
 
   useEffect(() => {
@@ -318,6 +323,7 @@ export function ReportDetail({
     setQuery("")
     setDebouncedQuery("")
     setSaleTypeId(null)
+    setTopGroup(null)
     setCustomRange(null)
     setPeriod("30_days")
   }
@@ -346,7 +352,10 @@ export function ReportDetail({
 
   const totals = report?.totals
   const hasFilters =
-    query.trim() !== "" || period !== "30_days" || saleTypeId !== null
+    query.trim() !== "" ||
+    period !== "30_days" ||
+    saleTypeId !== null ||
+    topGroup !== null
 
   return (
     <>
@@ -399,6 +408,29 @@ export function ReportDetail({
           ariaLabel={`بازه زمانی گزارش ${noun}`}
           triggerClassName="w-full sm:w-44"
         />
+
+        <Select
+          value={topGroup ?? "all"}
+          onValueChange={(value) =>
+            setTopGroup(isTopGroup(value) ? value : null)
+          }
+        >
+          <SelectTrigger className="w-full sm:w-44" aria-label="فیلتر دسته‌بندی">
+            <SelectValue>
+              {(value: string | null) =>
+                value === null || value === "all" ? "همه دسته‌بندی‌ها" : value
+              }
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent align="start">
+            <SelectItem value="all">همه دسته‌بندی‌ها</SelectItem>
+            {TOP_GROUPS.map((group) => (
+              <SelectItem key={group} value={group}>
+                {group}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
         {kind === "sale" && report?.sale_types?.length ? (
           <Select
@@ -497,10 +529,13 @@ export function ReportDetail({
             </p>
           ) : report.partial ? (
             <p className="rounded-2xl border border-border/70 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-              جزئیات اقلام بخشی از فاکتورها خوانده نشده است؛ جمع مبلغ بر اساس
-              سرجمع فاکتورها و جدول کالاها بر اساس اقلام خوانده‌شده است.
+              {topGroup === null
+                ? "جزئیات اقلام بخشی از فاکتورها خوانده نشده است؛ جمع مبلغ بر اساس سرجمع فاکتورها و جدول کالاها بر اساس اقلام خوانده‌شده است."
+                : "جزئیات اقلام بخشی از فاکتورها خوانده نشده است؛ گزارش دسته‌بندی فقط بر اساس اقلام خوانده‌شده است."}
             </p>
           ) : null}
+
+          <ReportBreakdownChart kind={kind} rows={report.breakdown} />
 
           <Tabs
             value={view}

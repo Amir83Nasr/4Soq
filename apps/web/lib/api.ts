@@ -685,6 +685,7 @@ function reportQuery(filters: ReportFilters): string {
   if (filters.sale_type_id !== undefined) {
     params.set("sale_type_id", String(filters.sale_type_id))
   }
+  if (filters.top_group) params.set("top_group", filters.top_group)
   const q = filters.q?.trim()
   if (q) params.set("q", q)
   if (filters.view) params.set("view", filters.view)
