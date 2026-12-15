@@ -38,6 +38,11 @@ from app.schemas import (
     PricingMode,
     ProductCardexOut,
 )
+from app.services.invoice_amounts import (
+    allocate_invoice_line_amounts,
+    invoice_net_total_rial,
+    line_net_rial,
+)
 from app.services.parsina_connection import resolve_parsina_settings
 
 if TYPE_CHECKING:
@@ -356,7 +361,15 @@ class ProductCardexService:
     ) -> list[CardexEntryOut]:
         good_id = product.external_id
         sku = (product.sku or "").strip()
-        matched = [line for line in details if self._matches(line, good_id=good_id, sku=sku)]
+        line_amounts = allocate_invoice_line_amounts(
+            [line_net_rial(line) for line in details],
+            net_total_rial=invoice_net_total_rial(invoice),
+        )
+        matched = [
+            (line, amount)
+            for line, amount in zip(details, line_amounts, strict=True)
+            if self._matches(line, good_id=good_id, sku=sku)
+        ]
         if not matched:
             return []
 
@@ -379,12 +392,12 @@ class ProductCardexService:
                 invoice_date=_invoice_date(field(invoice, "Date")),
                 counterparty=counterparty,
                 quantity=float(_decimal(field(line, "TotalCount", "Count"))),
-                net_price=_toman(field(line, "NetPrice", "PriceAfterOff", "TotalPrice")),
+                net_price=amount,
                 is_cancelled=cancelled,
                 is_confirmed=confirmed,
                 is_checkedout=checkedout if kind == "sale" else False,
             )
-            for line in matched
+            for line, amount in matched
         ]
 
     @staticmethod

@@ -73,10 +73,19 @@ def _invoice(
 ) -> dict[str, Any]:
     sale = kind == "sale"
     quantity = rng.randint(1, 12) if sale else rng.randint(2, 20)
-    base = max(float(product.price or 0), BASE_PRICE_TOMAN)
+    # The catalog price is VAT-inclusive; the invoice line carries the
+    # pre-VAT shelf price plus the product's VAT rate like Parsina's lines.
+    base = max(
+        float(product.price_without_vat or 0) or float(product.price or 0),
+        BASE_PRICE_TOMAN,
+    )
+    vat_percent = float(product.vat_percent)
     # Sale lines sit at the shelf price; purchases come in below it.
     unit_toman = int(base * (rng.uniform(0.92, 1.08) if sale else rng.uniform(0.74, 0.9)))
-    total_rial = unit_toman * quantity * 10
+    unit_rial = unit_toman * 10
+    total_rial = unit_rial * quantity
+    addition_rial = int(round(total_rial * vat_percent / 100))
+    net_rial = total_rial + addition_rial
     # Today always produces valid rows so a fresh dialog is never empty.
     cancelled = day != to_date and rng.random() < 0.08
     counterparty = rng.choice(SALE_CUSTOMERS if sale else PURCHASE_SUPPLIERS)
@@ -90,12 +99,23 @@ def _invoice(
         "IsCancel": cancelled,
         "isConfirm": True,
         "IsCheckedout": sale,
+        "NetTotal": net_rial,
+        "Ezafat": 0,
+        "Kosoorat": 0,
+        "TotalLinearAdditions": addition_rial,
         "Details": [
             {
                 "goodid": product.external_id,
                 "goodcode": product.sku,
                 "TotalCount": quantity,
-                "NetPrice": total_rial,
+                "UnitPrice": unit_rial,
+                "TotalPrice": total_rial,
+                "LinearOffPercent": 0,
+                "LinearOffPrice": 0,
+                "PriceAfterOff": total_rial,
+                "AdditionPercent": vat_percent,
+                "AdditionPrice": addition_rial,
+                "NetPrice": net_rial,
             }
         ],
     }

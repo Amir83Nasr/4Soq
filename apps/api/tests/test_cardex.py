@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -40,9 +41,10 @@ def _envelope(data: Any) -> dict[str, Any]:
 
 
 class CardexParsina:
-    def __init__(self) -> None:
+    def __init__(self, *, sale_net_total: int | None = None) -> None:
         self.paths: list[str] = []
         self.params: list[dict[str, str]] = []
+        self.sale_net_total = sale_net_total
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.paths.append(request.url.path)
@@ -50,12 +52,15 @@ class CardexParsina:
         if request.url.path.endswith("/Account"):
             return httpx.Response(200, json={"access_token": "token", "expires_in": 7200})
         if request.url.path.endswith("/SaleFactor"):
-            return httpx.Response(
-                200,
-                json=_envelope(
-                    [{"id": 11, "Number": 5, "Date": "1404/08/20", "BuyerName": "مشتری"}]
-                ),
-            )
+            header: dict[str, Any] = {
+                "id": 11,
+                "Number": 5,
+                "Date": "1404/08/20",
+                "BuyerName": "مشتری",
+            }
+            if self.sale_net_total is not None:
+                header["NetTotal"] = self.sale_net_total
+            return httpx.Response(200, json=_envelope([header]))
         if request.url.path.endswith("/buyFactor"):
             return httpx.Response(
                 200,
@@ -195,6 +200,41 @@ def test_cardex_custom_range_validation(session: Session) -> None:
             from_date=date(2025, 1, 1),
             to_date=date(2025, 12, 31),
         )
+
+
+def test_cardex_applies_invoice_level_vat_to_line_amount(session: Session) -> None:
+    product = _product(session)
+    # Lines sum to 25,000 rial; the header total adds 10% footer VAT.
+    fake = CardexParsina(sale_net_total=27_500)
+    service = ProductCardexService(session, settings=SETTINGS, transport=httpx.MockTransport(fake))
+
+    report = service.get(product_id=product.id, period="30_days")
+
+    sale = next(entry for entry in report.entries if entry.kind == "sale")
+    # 20,000 rial line + 2,000 rial VAT share → 2,200 Toman.
+    assert sale.net_price == 2_200
+    assert report.summary.sale_amount == 2_200
+
+
+def test_cardex_demo_invoices_carry_product_vat(session: Session) -> None:
+    product = Product(
+        name="کالای دارای ارزش افزوده",
+        sku="VAT-1",
+        price=Decimal(110),
+        stock=Decimal(1),
+        extra=Decimal(10),
+        external_id=7,
+        is_active=True,
+    )
+    today = date(2026, 11, 26)
+    invoices = demo_invoices(product, kind="sale", from_date=today, to_date=today)
+    assert invoices
+    invoice = invoices[0]
+    line = invoice["Details"][0]
+    assert line["AdditionPercent"] == 10.0
+    assert line["AdditionPrice"] == round(line["TotalPrice"] * 0.1)
+    assert line["NetPrice"] == line["TotalPrice"] + line["AdditionPrice"]
+    assert invoice["NetTotal"] == line["NetPrice"]
 
 
 def test_development_demo_invoices_cover_both_directions(session: Session) -> None:
