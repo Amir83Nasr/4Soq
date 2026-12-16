@@ -330,6 +330,9 @@ export function ReportDetail({
 
   const periods = report?.periods?.length ? report.periods : FALLBACK_PERIODS
   const refreshing = loading && report !== null
+  // Keep the active tab paired with the loaded payload so switching tabs waits
+  // for the new view instead of flashing an empty state from stale data.
+  const displayedView = report?.view ?? view
 
   function clearFilters() {
     setQuery("")
@@ -584,8 +587,12 @@ export function ReportDetail({
           <ReportBreakdownChart kind={kind} rows={report.breakdown} />
 
           <Tabs
-            value={view}
-            onValueChange={(value) => setView(value as ReportView)}
+            value={displayedView}
+            onValueChange={(value) => {
+              const next = value as ReportView
+              if (next === view) setReloadKey((key) => key + 1)
+              else setView(next)
+            }}
           >
             <TabsList aria-label="نحوه نمایش گزارش">
               <TabsTrigger value="invoice">بر اساس فاکتور</TabsTrigger>

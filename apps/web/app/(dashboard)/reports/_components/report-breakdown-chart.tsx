@@ -210,38 +210,56 @@ export function ReportBreakdownChart({
                 ))}
               </BarChart>
             </ChartContainer>
-            <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-              {chart.categories.map((item) => (
-                <li
-                  key={item.category}
-                  className="flex flex-col gap-0.5 rounded-xl border border-border/60 bg-muted/30 px-2.5 py-1.5 text-xs"
-                >
-                  <span className="flex items-center justify-between gap-2">
-                    <span className="font-medium">{item.category}</span>
+            <div className="flex flex-col gap-2">
+              <h3 className="text-xs font-medium text-muted-foreground">
+                سهم دسته‌بندی‌ها
+              </h3>
+              <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {chart.categories.map((item) => (
+                  <li
+                    key={item.category}
+                    className="flex flex-col gap-0.5 rounded-xl border border-border/60 bg-muted/30 px-2.5 py-1.5 text-xs"
+                  >
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="font-medium">{item.category}</span>
+                      <span className="shrink-0 text-muted-foreground">
+                        <PersianNumber value={item.percent} />٪
+                      </span>
+                    </span>
+                    <Price value={item.total} className="font-medium" />
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="flex flex-col gap-2">
+              <h3 className="text-xs font-medium text-muted-foreground">
+                سهم مدل‌های {noun}
+              </h3>
+              <ul className="grid gap-2 sm:grid-cols-2">
+                {chart.series.map((item) => (
+                  <li
+                    key={item.key}
+                    className="flex items-center gap-2 rounded-xl border border-border/60 bg-muted/30 px-2.5 py-1.5 text-xs"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="size-2 shrink-0 rounded-xs"
+                      style={{ backgroundColor: item.color }}
+                    />
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {item.label}
+                    </span>
                     <span className="shrink-0 text-muted-foreground">
                       <PersianNumber value={item.percent} />٪
                     </span>
-                  </span>
-                  <Price value={item.total} className="font-medium" />
-                </li>
-              ))}
-            </ul>
-            <ul className="grid gap-2 sm:grid-cols-2">
-              {chart.series.map((item) => (
-                <li key={item.key} className="flex items-center gap-2 text-xs">
-                  <span
-                    aria-hidden="true"
-                    className="size-2 shrink-0 rounded-xs"
-                    style={{ backgroundColor: item.color }}
-                  />
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  <span className="shrink-0 text-muted-foreground">
-                    <PersianNumber value={item.percent} />٪
-                  </span>
-                  <Price value={item.total} className="shrink-0 font-medium" />
-                </li>
-              ))}
-            </ul>
+                    <Price
+                      value={item.total}
+                      className="shrink-0 font-medium"
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
           </div>
         )}
       </CardContent>
