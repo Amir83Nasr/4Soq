@@ -201,7 +201,7 @@ export function ProductsToolbar(props: ToolbarProps) {
           }
           onClick={() => onPinnedChange(!pinned)}
           className={cn(
-            "h-11 w-full justify-center gap-1.5 rounded-2xl px-3 sm:size-8 sm:px-0",
+            "h-11 w-full justify-center gap-1.5 rounded-2xl px-3 sm:size-8 sm:min-w-0 sm:px-0",
             pinned
               ? "border-primary/50 bg-primary/10 text-primary hover:bg-primary/15"
               : "text-muted-foreground"
@@ -224,7 +224,7 @@ export function ProductsToolbar(props: ToolbarProps) {
                 }
                 onClick={() => onPriceAlertChange(!priceAlert)}
                 className={cn(
-                  "h-11 w-full justify-center gap-1.5 rounded-2xl px-3 sm:size-8 sm:px-0",
+                  "h-11 w-full justify-center gap-1.5 rounded-2xl px-3 sm:size-8 sm:min-w-0 sm:px-0",
                   priceAlert
                     ? "border-sky-500/50 bg-sky-500/10 text-sky-600 hover:bg-sky-500/15 dark:text-sky-500"
                     : "text-muted-foreground"
