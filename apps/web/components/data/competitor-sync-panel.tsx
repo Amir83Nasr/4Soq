@@ -151,6 +151,9 @@ export function CompetitorSyncPanel({
                         {toPersianDigits(status?.running_failed ?? 0)} ناموفق
                       </span>
                     ) : null}
+                    {etaSeconds !== null ? (
+                      <span> · {formatEta(etaSeconds)}</span>
+                    ) : null}
                   </TooltipTrigger>
                   <TooltipContent side="top">
                     <span className="flex flex-col gap-0.5">
@@ -161,9 +164,6 @@ export function CompetitorSyncPanel({
                           ? ` (${toPersianDigits(status?.running_blocked ?? 0)} بلاک‌شده)`
                           : null}
                       </span>
-                      {etaSeconds !== null ? (
-                        <span>{formatEta(etaSeconds)}</span>
-                      ) : null}
                     </span>
                   </TooltipContent>
                 </Tooltip>
