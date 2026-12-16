@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
@@ -39,6 +39,11 @@ _EXPORT_DESCRIPTION = (
 )
 
 
+def _excel_sep(request: Request) -> bool:
+    """Windows Excel needs the `sep=,` directive to split columns on some locales."""
+    return "windows" in (request.headers.get("user-agent") or "").lower()
+
+
 def _too_large() -> JSONResponse:
     return JSONResponse(
         status_code=409,
@@ -58,6 +63,7 @@ def _too_large() -> JSONResponse:
     responses={409: CONFLICT, 422: VALIDATION_ERROR},
 )
 def export_products_csv(
+    request: Request,
     q: str = Query(default="", description="Case-insensitive match on name, SKU, and groups."),
     category_id: int | None = Query(default=None, ge=1, description="Exact category id."),
     top_group: list[TopGroup] | None = Query(  # noqa: B008
@@ -138,6 +144,7 @@ def export_products_csv(
             columns=column_ids,
             market=market,
             scope=scope,
+            excel_sep=_excel_sep(request),
         )
     except ExportTooLargeError:
         return _too_large()
@@ -148,12 +155,14 @@ def export_products_csv(
     summary="Export a sales or purchase report as CSV",
     description=(
         f"{_EXPORT_DESCRIPTION} The file mirrors the active report filters and "
-        "the selected `view`: `invoice` exports one row per product line, "
-        "`product` exports the aggregated product table."
+        "the selected `view`: `invoice` exports one row per invoice (number, "
+        "invoice amount, sale type, date, counterparty); `product` exports the "
+        "aggregated product table (product, SKU, quantity, amount, share)."
     ),
     responses={422: VALIDATION_ERROR},
 )
 def export_report_csv(
+    request: Request,
     kind: ReportKind,
     period: str = Query(
         default="30_days",
@@ -187,6 +196,7 @@ def export_report_csv(
             top_group=top_group,
             q=q,
             view=view,
+            excel_sep=_excel_sep(request),
         )
     except CardexRangeError as exc:
         raise HTTPException(
@@ -205,6 +215,7 @@ def export_report_csv(
     responses={409: CONFLICT, 422: VALIDATION_ERROR},
 )
 def export_competitor_listings_csv(
+    request: Request,
     q: str = Query(default="", description="Case-insensitive match on product name/SKU/groups."),
     category_id: int | None = Query(default=None, ge=1, description="Exact category id."),
     top_group: list[TopGroup] | None = Query(  # noqa: B008
@@ -251,6 +262,7 @@ def export_competitor_listings_csv(
             store=store,
             status=status,
             is_active=is_active,
+            excel_sep=_excel_sep(request),
         )
     except ExportTooLargeError:
         return _too_large()

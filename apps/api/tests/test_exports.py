@@ -65,6 +65,32 @@ def _add_manual_listing(
     return listing_id
 
 
+def test_windows_excel_exports_include_sep_directive(client: TestClient) -> None:
+    seed(client)
+    windows = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+    response = client.get("/api/v1/exports/products.csv", headers=windows)
+    assert response.status_code == 200, response.text
+    assert response.content.startswith(b"\xef\xbb\xbfsep=,\r\n\xe2\x80\x8f")
+    rows = list(csv.reader(io.StringIO(response.content.decode("utf-8-sig"))))
+    assert rows[0] == ["sep=", ""]
+    assert rows[1][-1] == "ردیف"
+
+    mac = client.get("/api/v1/exports/products.csv")
+    assert not mac.content.startswith(b"\xef\xbb\xbfsep=")
+
+
+def test_report_and_listing_exports_use_rtl_column_order(client: TestClient) -> None:
+    product_id = _product_id(client)
+    _add_manual_listing(client, product_id)
+
+    listing = _rows(client.get("/api/v1/exports/competitor-listings.csv"))
+    assert listing[0][-1] == "شناسه محصول"
+    assert listing[1][-1] == "۱"
+
+    report = _rows(client.get("/api/v1/exports/reports/sale.csv", params={"period": "30_days"}))
+    assert report[0][-1] == "شماره فاکتور"
+
+
 def test_exports_require_auth(client: TestClient) -> None:
     assert client.get("/api/v1/exports/products.csv").status_code == 401
     assert client.get("/api/v1/exports/competitor-listings.csv").status_code == 401

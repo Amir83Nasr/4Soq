@@ -454,12 +454,29 @@ class ProductRepository:
         ]
 
     def report_catalog(self, *, limit: int = 200) -> list[Product]:
-        """Priced active rows for the Development/Staging report simulation."""
+        """Priced active rows for the Development/Staging report simulation.
+
+        Round-robin across catalog groups so every section (including carpet
+        and furniture) is represented instead of the first `limit` ids.
+        """
+        ranked = (
+            select(
+                Product.id.label("product_id"),
+                func.row_number()
+                .over(
+                    partition_by=Product.main_group_name,
+                    order_by=(Product.id,),
+                )
+                .label("group_rank"),
+            )
+            .where(Product.is_active.is_(True), Product.price > 0)
+            .subquery()
+        )
         return list(
             self._session.execute(
                 select(Product)
-                .where(Product.is_active.is_(True), Product.price > 0)
-                .order_by(Product.id)
+                .join(ranked, ranked.c.product_id == Product.id)
+                .order_by(ranked.c.group_rank, Product.main_group_name, Product.id)
                 .limit(limit)
             ).scalars()
         )

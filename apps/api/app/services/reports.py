@@ -192,7 +192,9 @@ class ReportService:
             to_date=to_date,
         )
 
-        sale_type_rows = self._sale_types.list() if kind == "sale" else []
+        # Sale types also label purchase invoices (their SaleTypeId), so both
+        # reports break down by the same model titles.
+        sale_type_rows = self._sale_types.list()
         titles = {row.id: row.title for row in sale_type_rows}
         configured, invoices, partial = self._invoices(
             kind=kind,

@@ -68,25 +68,11 @@ LISTING_STATUS_LABELS = {
 }
 
 REPORT_INVOICE_HEADERS = (
-    "ردیف",
     "شماره فاکتور",
+    "مبلغ فاکتور (تومان)",
+    "نوع فروش",
     "تاریخ",
     "طرف حساب",
-    "نوع فروش",
-    "کالا",
-    "کد کالا",
-    "تعداد",
-    "مبلغ (تومان)",
-)
-
-REPORT_PRODUCT_HEADERS = (
-    "ردیف",
-    "کالا",
-    "کد کالا",
-    "تعداد",
-    "مبلغ (تومان)",
-    "تعداد فاکتور",
-    "سهم مبلغ",
 )
 
 LISTING_HEADERS = (
@@ -316,6 +302,7 @@ class ExportService:
         columns: list[str] | None = None,
         market: str | None = None,
         scope: str | None = None,
+        excel_sep: bool = False,
     ) -> StreamingResponse:
         if self._products.count(filters=filters) > EXPORT_MAX_ROWS:
             raise ExportTooLargeError
@@ -352,7 +339,7 @@ class ExportService:
             filename_kind = "products-all"
         else:
             filename_kind = "products"
-        return csv_response(_filename(filename_kind), headers, rows)
+        return csv_response(_filename(filename_kind), headers, rows, excel_sep=excel_sep)
 
     def _product_rows(
         self,
@@ -521,6 +508,7 @@ class ExportService:
         store: str | None,
         status: str | None,
         is_active: bool | None,
+        excel_sep: bool = False,
     ) -> StreamingResponse:
         total = self._listings.count_export(
             filters=filters,
@@ -536,7 +524,15 @@ class ExportService:
             status=status,
             is_active=is_active,
         )
-        return csv_response(_filename("competitor-listings"), LISTING_HEADERS, rows)
+        # RTL CSV: mirror the table order right-to-left like the products export.
+        headers = tuple(reversed(LISTING_HEADERS))
+        rtl_rows = (list(reversed(row)) for row in rows)
+        return csv_response(
+            _filename("competitor-listings"),
+            headers,
+            rtl_rows,
+            excel_sep=excel_sep,
+        )
 
     def _listing_rows(
         self,
@@ -605,6 +601,7 @@ class ExportService:
         top_group: TopGroup | None,
         q: str,
         view: ReportView,
+        excel_sep: bool = False,
     ) -> StreamingResponse:
         """CSV for the active report filters, in the same view the page shows."""
         report = ReportService(self._session).get(
@@ -617,41 +614,53 @@ class ExportService:
             q=q,
             view=view,
         )
+        quantity_header = "تعداد فروخته‌شده" if kind == "sale" else "تعداد خریداری‌شده"
         filename = _filename(f"report-{kind}")
         if view == "product":
+            product_headers = (
+                "کالا",
+                "کد کالا",
+                quantity_header,
+                "مبلغ (تومان)",
+                "سهم مبلغ",
+            )
             return csv_response(
                 filename,
-                REPORT_PRODUCT_HEADERS,
+                tuple(reversed(product_headers)),
                 (
-                    (
-                        format_amount(index),
-                        product.name,
-                        product.sku or "",
-                        format_amount(product.quantity),
-                        format_amount(product.amount),
-                        format_amount(product.invoice_count),
-                        f"{format_amount(product.share_percent)}٪",
+                    tuple(
+                        reversed(
+                            (
+                                product.name,
+                                product.sku or "",
+                                format_amount(product.quantity),
+                                format_amount(product.amount),
+                                f"{format_amount(product.share_percent)}٪",
+                            )
+                        )
                     )
-                    for index, product in enumerate(report.products, start=1)
+                    for product in report.products
                 ),
+                excel_sep=excel_sep,
             )
 
         def invoice_rows() -> Iterator[Sequence[str]]:
-            index = 0
             for invoice in report.invoices:
-                # A header whose detail request failed still exports its total.
-                for line in invoice.lines or [None]:
-                    index += 1
-                    yield (
-                        format_amount(index),
-                        format_amount(invoice.number),
-                        format_jalali_date(invoice.date),
-                        invoice.counterparty or "",
-                        to_persian_digits(invoice.sale_type_title or ""),
-                        line.name if line else "—",
-                        (line.sku or "") if line else "",
-                        format_amount(line.quantity) if line else "",
-                        format_amount(line.amount if line else invoice.amount),
+                yield tuple(
+                    reversed(
+                        (
+                            (format_amount(invoice.number) if invoice.number is not None else ""),
+                            format_amount(invoice.amount),
+                            to_persian_digits(invoice.sale_type_title or ""),
+                            format_jalali_date(invoice.date),
+                            invoice.counterparty or "",
+                        )
                     )
+                )
 
-        return csv_response(filename, REPORT_INVOICE_HEADERS, invoice_rows())
+        return csv_response(
+            filename,
+            tuple(reversed(REPORT_INVOICE_HEADERS)),
+            invoice_rows(),
+            excel_sep=excel_sep,
+        )

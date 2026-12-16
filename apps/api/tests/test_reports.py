@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -17,6 +19,7 @@ from app.core.config import ParsinaSettings
 from app.core.database import get_engine
 from app.integrations.report_demo import demo_report_invoices
 from app.models import Product, SaleType
+from app.repositories import ProductRepository
 from app.schemas import ReportInvoiceOut, ReportLineOut
 from app.services.cardex import TEHRAN_OFFSET, _jalali
 from app.services.reports import ReportAnalysisService, ReportService, aggregate_breakdown
@@ -30,6 +33,10 @@ REPORT_SETTINGS = ParsinaSettings(
     parsina_year=1404,
     parsina_timeout_seconds=2,
 )
+
+
+def _csv_rows(text: str) -> list[list[str]]:
+    return list(csv.reader(io.StringIO(text.lstrip("\ufeff\u200f"))))
 
 
 def _envelope(data: Any) -> dict[str, Any]:
@@ -286,6 +293,48 @@ def test_report_applies_invoice_level_vat_to_lines_and_products(
     assert sum(row.amount for row in report.breakdown) == 32_000
 
 
+def test_report_catalog_covers_later_groups(session: Session) -> None:
+    session.add_all(
+        [
+            Product(
+                name=f"کالا {index}",
+                sku=f"A-{index}",
+                price=Decimal(100),
+                stock=Decimal(1),
+                external_id=index,
+                main_group_name="لوازم خانگی بلانتون",
+            )
+            for index in range(1, 51)
+        ]
+    )
+    session.add(
+        Product(
+            name="فرش ماه نشان",
+            sku="CARPET-1",
+            price=Decimal(100),
+            stock=Decimal(1),
+            external_id=1000,
+            main_group_name="فرش ماه نشان",
+        )
+    )
+    session.add(
+        Product(
+            name="مبل سلنا",
+            sku="SOFA-1",
+            price=Decimal(100),
+            stock=Decimal(1),
+            external_id=1001,
+            main_group_name="مبلمان",
+        )
+    )
+    session.commit()
+
+    catalog = ProductRepository(session).report_catalog(limit=10)
+    skus = {product.sku for product in catalog}
+
+    assert {"CARPET-1", "SOFA-1"} <= skus
+
+
 def test_report_demo_invoices_carry_product_vat() -> None:
     product = Product(
         name="کالای دارای ارزش افزوده",
@@ -371,8 +420,25 @@ def test_report_demo_data_and_csv_export(
     )
     assert csv.status_code == 200
     assert csv.text.startswith("﻿")
-    assert "کالا" in csv.text
-    assert "سهم مبلغ" in csv.text
+    product_rows = _csv_rows(csv.text)
+    assert product_rows[0] == ["سهم مبلغ", "مبلغ (تومان)", "تعداد فروخته‌شده", "کد کالا", "کالا"]
+    assert all(len(row) == 5 for row in product_rows[1:])
+
+    invoice_csv = client.get(
+        "/api/v1/exports/reports/sale.csv",
+        params={"period": "7_days", "view": "invoice"},
+    )
+    assert invoice_csv.status_code == 200
+    invoice_rows = _csv_rows(invoice_csv.text)
+    assert invoice_rows[0] == [
+        "طرف حساب",
+        "تاریخ",
+        "نوع فروش",
+        "مبلغ فاکتور (تومان)",
+        "شماره فاکتور",
+    ]
+    assert len(invoice_rows) == 1 + len(body["invoices"])
+    assert all(len(row) == 5 for row in invoice_rows[1:])
 
     filtered = client.get(
         "/api/v1/reports/sale",
@@ -390,6 +456,49 @@ def test_report_demo_data_and_csv_export(
     )
     assert filtered_csv.status_code == 200
     assert "یخچال" not in filtered_csv.text
+
+    purchase_body = client.get(
+        "/api/v1/reports/purchase",
+        params={"period": "7_days", "view": "invoice"},
+    ).json()
+    assert purchase_body["invoices"]
+    purchase_products = client.get(
+        "/api/v1/reports/purchase",
+        params={"period": "7_days", "view": "product"},
+    ).json()["products"]
+    assert purchase_products
+
+    purchase_invoice_csv = client.get(
+        "/api/v1/exports/reports/purchase.csv",
+        params={"period": "7_days", "view": "invoice"},
+    )
+    assert purchase_invoice_csv.status_code == 200
+    purchase_invoice_rows = _csv_rows(purchase_invoice_csv.text)
+    assert purchase_invoice_rows[0] == [
+        "طرف حساب",
+        "تاریخ",
+        "نوع فروش",
+        "مبلغ فاکتور (تومان)",
+        "شماره فاکتور",
+    ]
+    assert len(purchase_invoice_rows) == 1 + len(purchase_body["invoices"])
+    assert all(len(row) == 5 for row in purchase_invoice_rows[1:])
+
+    purchase_product_csv = client.get(
+        "/api/v1/exports/reports/purchase.csv",
+        params={"period": "7_days", "view": "product"},
+    )
+    assert purchase_product_csv.status_code == 200
+    purchase_product_rows = _csv_rows(purchase_product_csv.text)
+    assert purchase_product_rows[0] == [
+        "سهم مبلغ",
+        "مبلغ (تومان)",
+        "تعداد خریداری‌شده",
+        "کد کالا",
+        "کالا",
+    ]
+    assert len(purchase_product_rows) == 1 + len(purchase_products)
+    assert all(len(row) == 5 for row in purchase_product_rows[1:])
 
     invalid_group = client.get(
         "/api/v1/reports/sale",
@@ -436,8 +545,11 @@ def test_report_analysis_context_uses_filtered_data(
     captured: dict[str, str] = {}
     chunks = ["تحلیل ", "گزارش"]
 
-    def fake_stream(_self: object, messages: list[dict[str, str]]) -> AIStream:
+    def fake_stream(
+        _self: object, messages: list[dict[str, str]], *, system_prompt: str = ""
+    ) -> AIStream:
         captured["content"] = messages[0]["content"]
+        captured["system_prompt"] = system_prompt
         return AIStream(model="test-model", chunks=iter(chunks))
 
     monkeypatch.setattr("app.services.ai.AIService.stream", fake_stream)
@@ -451,6 +563,9 @@ def test_report_analysis_context_uses_filtered_data(
     assert response.status_code == 200, response.text
     assert "event: delta" in response.text
     assert '"generated_at"' in response.text
+    assert "تحلیل‌گر گزارش فروش" in captured["system_prompt"]
+    assert "# تحلیل گزارش فروش — فروشگاه چهارسوق" in captured["system_prompt"]
+    assert "## خلاصه مدیریتی" in captured["system_prompt"]
     assert '"top_products"' in captured["content"]
     assert '"report"' in captured["content"]
 
@@ -491,6 +606,11 @@ def test_report_analysis_context_uses_filtered_data(
     replaced = client.get(report_url, params={"period": "7_days"})
     assert replaced.status_code == 200
     assert replaced.json()["content"] == "نسخه دوم"
+
+    # Deleting the saved report uses the same filter context and is idempotent.
+    assert client.delete(report_url, params={"period": "7_days"}).status_code == 204
+    assert client.get(report_url, params={"period": "7_days"}).status_code == 404
+    assert client.delete(report_url, params={"period": "7_days"}).status_code == 204
 
 
 def test_report_analysis_requires_a_management_account(client: TestClient) -> None:

@@ -68,7 +68,7 @@
           "AI"
         ],
         "summary": "Read AI settings",
-        "description": "Effective OpenAI-compatible base URL, model id, shared system prompt, and whether an API key is stored. The key itself is never returned.",
+        "description": "Effective OpenAI-compatible base URL, model id, and whether an API key is stored. The key itself is never returned.",
         "operationId": "get_ai_settings",
         "responses": {
           "200": {
@@ -113,7 +113,7 @@
           "AI"
         ],
         "summary": "Update AI settings",
-        "description": "Partial update of the AI connection. Omitted fields keep their value; an empty `api_key` keeps the stored key, an empty `system_prompt` clears it. Management accounts only.",
+        "description": "Partial update of the AI connection. Omitted fields keep their value; an empty `api_key` keeps the stored key. Management accounts only.",
         "operationId": "update_ai_settings",
         "requestBody": {
           "content": {
@@ -708,6 +708,101 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "AI"
+        ],
+        "summary": "Delete the saved dashboard analysis",
+        "description": "Removes the last complete AI dashboard analysis for one window. Owner and admin only. Idempotent: deleting a missing report still returns `204`.",
+        "operationId": "delete_dashboard_analysis_report",
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(today|3_days|7_days|30_days|custom)$",
+              "default": "7_days",
+              "title": "Period"
+            }
+          },
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Date"
+            }
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Date"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session cookie (`unauthorized`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the account role is not allowed to perform this action (`forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/ai/reports/{kind}/analysis/report": {
@@ -881,6 +976,164 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "AI"
+        ],
+        "summary": "Delete the saved report analysis",
+        "description": "Removes the last complete AI analysis for one report kind and filter set. Owner and admin only. Idempotent: deleting a missing report still returns `204`.",
+        "operationId": "delete_report_analysis_report",
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "sale",
+                "purchase"
+              ],
+              "type": "string",
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(today|3_days|7_days|30_days|custom)$",
+              "default": "30_days",
+              "title": "Period"
+            }
+          },
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Date"
+            }
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Date"
+            }
+          },
+          {
+            "name": "sale_type_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sale Type Id"
+            }
+          },
+          {
+            "name": "top_group",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "کالای دیجیتال",
+                    "لوازم خانگی",
+                    "فرش",
+                    "مبلمان"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Top Group"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session cookie (`unauthorized`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the account role is not allowed to perform this action (`forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/ai/products/{product_id}/analysis/report": {
@@ -999,6 +1252,351 @@
           },
           "404": {
             "description": "The requested resource does not exist (`not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/analysis/history": {
+      "get": {
+        "tags": [
+          "AI"
+        ],
+        "summary": "List saved analysis history entries",
+        "description": "Named AI analysis snapshots for one analysis section, newest first. Any signed-in account can read the list; the full text is fetched by id.",
+        "operationId": "list_analysis_history",
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "dashboard",
+                "report:sale",
+                "report:purchase"
+              ],
+              "type": "string",
+              "title": "Scope"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AnalysisHistoryItemOut"
+                  },
+                  "title": "Response List Analysis History"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session cookie (`unauthorized`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "AI"
+        ],
+        "summary": "Save an analysis output to history",
+        "description": "Stores the visible AI analysis text as a named history snapshot for the dashboard or a report section. Owner and admin only.",
+        "operationId": "save_analysis_history",
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisHistoryCreateIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisHistoryOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session cookie (`unauthorized`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the account role is not allowed to perform this action (`forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/analysis/history/{entry_id}": {
+      "get": {
+        "tags": [
+          "AI"
+        ],
+        "summary": "Read one saved analysis history entry",
+        "description": "The full AI analysis text for one history entry.",
+        "operationId": "get_analysis_history_entry",
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Entry Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisHistoryOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session cookie (`unauthorized`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested resource does not exist (`not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "AI"
+        ],
+        "summary": "Rename a saved analysis history entry",
+        "description": "Changes the admin-chosen name of one history entry. Owner and admin only.",
+        "operationId": "rename_analysis_history_entry",
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Entry Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisHistoryUpdateIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisHistoryOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session cookie (`unauthorized`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the account role is not allowed to perform this action (`forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested resource does not exist (`not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "AI"
+        ],
+        "summary": "Delete a saved analysis history entry",
+        "description": "Owner and admin only. Idempotent: deleting a missing entry still returns `204`.",
+        "operationId": "delete_analysis_history_entry",
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Entry Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session cookie (`unauthorized`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the account role is not allowed to perform this action (`forbidden`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3963,7 +4561,7 @@
           "Exports"
         ],
         "summary": "Export a sales or purchase report as CSV",
-        "description": "Streams a UTF-8 CSV (with BOM, comma-separated) for Excel. Headers, digits, and dates are Persian/Jalali, unlike the JSON API. Filters mirror `GET /products`; omit them for a full export. The file is capped at 50,000 rows (`export_too_large` above that). The file mirrors the active report filters and the selected `view`: `invoice` exports one row per product line, `product` exports the aggregated product table.",
+        "description": "Streams a UTF-8 CSV (with BOM, comma-separated) for Excel. Headers, digits, and dates are Persian/Jalali, unlike the JSON API. Filters mirror `GET /products`; omit them for a full export. The file is capped at 50,000 rows (`export_too_large` above that). The file mirrors the active report filters and the selected `view`: `invoice` exports one row per invoice (number, invoice amount, sale type, date, counterparty); `product` exports the aggregated product table (product, SKU, quantity, amount, share).",
         "operationId": "export_report_csv",
         "security": [
           {
@@ -5357,19 +5955,6 @@
             ],
             "title": "Model Id",
             "description": "Model id, e.g. gapgpt-deepseek-v4.1-flash."
-          },
-          "system_prompt": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 20000
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "System Prompt",
-            "description": "Shared system prompt; an empty string clears it."
           }
         },
         "type": "object",
@@ -5379,8 +5964,7 @@
           {
             "api_key": "sk-...",
             "base_url": "https://api.gapgpt.ir/v1",
-            "model_id": "gapgpt-deepseek-v4.1-flash",
-            "system_prompt": "تو دستیار فروشگاه چهارسوق هستی."
+            "model_id": "gapgpt-deepseek-v4.1-flash"
           }
         ]
       },
@@ -5395,11 +5979,6 @@
             "type": "string",
             "title": "Model Id",
             "description": "Effective model id sent with every request."
-          },
-          "system_prompt": {
-            "type": "string",
-            "title": "System Prompt",
-            "description": "Shared system prompt prepended to requests."
           },
           "api_key_set": {
             "type": "boolean",
@@ -5416,7 +5995,6 @@
         "required": [
           "base_url",
           "model_id",
-          "system_prompt",
           "api_key_set",
           "configured"
         ],
@@ -5518,6 +6096,182 @@
           "purchase"
         ],
         "title": "ActivityPointOut"
+      },
+      "AnalysisHistoryCreateIn": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "dashboard",
+              "report:sale",
+              "report:purchase"
+            ],
+            "title": "Scope",
+            "description": "Analysis section: dashboard, report:sale, or report:purchase."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "description": "Admin-chosen title for this saved analysis."
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 200000,
+            "minLength": 1,
+            "title": "Content",
+            "description": "The AI analysis text being saved."
+          },
+          "model_id": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Model Id"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At",
+            "description": "UTC timestamp shown as the analysis creation time."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scope",
+          "name",
+          "content",
+          "model_id"
+        ],
+        "title": "AnalysisHistoryCreateIn",
+        "description": "Save one visible analysis output under an admin-chosen name."
+      },
+      "AnalysisHistoryItemOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "dashboard",
+              "report:sale",
+              "report:purchase"
+            ],
+            "title": "Scope"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "model_id": {
+            "type": "string",
+            "title": "Model Id"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At",
+            "description": "UTC timestamp of the analysis."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "UTC timestamp the entry was saved."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "scope",
+          "name",
+          "model_id",
+          "generated_at",
+          "created_at"
+        ],
+        "title": "AnalysisHistoryItemOut",
+        "description": "History list row without the full analysis text."
+      },
+      "AnalysisHistoryOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "dashboard",
+              "report:sale",
+              "report:purchase"
+            ],
+            "title": "Scope"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "model_id": {
+            "type": "string",
+            "title": "Model Id"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At",
+            "description": "UTC timestamp of the analysis."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "UTC timestamp the entry was saved."
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "scope",
+          "name",
+          "model_id",
+          "generated_at",
+          "created_at",
+          "content"
+        ],
+        "title": "AnalysisHistoryOut",
+        "description": "One saved named analysis with its full text."
+      },
+      "AnalysisHistoryUpdateIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "description": "New admin-chosen title for the saved analysis."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "AnalysisHistoryUpdateIn",
+        "description": "Rename one saved analysis history entry."
       },
       "AnalysisReportOut": {
         "properties": {
