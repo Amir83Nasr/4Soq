@@ -1,9 +1,9 @@
-"""CSV export handlers — filtered catalog, competitor listings, and reports."""
+"""Excel export handlers — filtered catalog, competitor listings, and reports."""
 
 from datetime import date
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
@@ -29,19 +29,14 @@ ListingStatus = Literal[
 ProductSort = Literal["newest", "cheapest", "most_expensive", "alphabetical", "category"]
 PricingModeFilter = Literal["exact_competitor", "similar_product"]
 MarketFilter = Literal["best", "digikala", "technolife", "sofa", "digifresh"]
-ExportScope = Literal["filtered", "all"]
 
 _EXPORT_DESCRIPTION = (
-    "Streams a UTF-8 CSV (with BOM, comma-separated) for Excel. Headers, "
-    "digits, and dates are Persian/Jalali, unlike the JSON API. Filters mirror "
-    "`GET /products`; omit them for a full export. The file is capped at "
-    "50,000 rows (`export_too_large` above that)."
+    "Downloads a right-to-left Excel workbook (.xlsx) with a frozen header row. "
+    "Headers and dates are Persian/Jalali; numeric cells use Latin digits so "
+    "Excel can calculate with them. Filters mirror `GET /products`; omit them "
+    "for a full export. The file is capped at 50,000 rows (`export_too_large` "
+    "above that)."
 )
-
-
-def _excel_sep(request: Request) -> bool:
-    """Windows Excel needs the `sep=,` directive to split columns on some locales."""
-    return "windows" in (request.headers.get("user-agent") or "").lower()
 
 
 def _too_large() -> JSONResponse:
@@ -57,13 +52,12 @@ def _too_large() -> JSONResponse:
 
 
 @router.get(
-    "/exports/products.csv",
-    summary="Export products as CSV",
+    "/exports/products.xlsx",
+    summary="Export products as Excel",
     description=_EXPORT_DESCRIPTION,
     responses={409: CONFLICT, 422: VALIDATION_ERROR},
 )
-def export_products_csv(
-    request: Request,
+def export_products_xlsx(
     q: str = Query(default="", description="Case-insensitive match on name, SKU, and groups."),
     category_id: int | None = Query(default=None, ge=1, description="Exact category id."),
     top_group: list[TopGroup] | None = Query(  # noqa: B008
@@ -111,10 +105,6 @@ def export_products_csv(
         default=None,
         description="Selected competitor market for competitor/suggested columns.",
     ),
-    scope: ExportScope | None = Query(  # noqa: B008
-        default=None,
-        description="Export mode hint for the default filename (filtered vs all).",
-    ),
     _user: Admin = Depends(require_user),  # noqa: B008
     session: Session = Depends(get_db_readonly),  # noqa: B008
 ) -> Response:
@@ -138,21 +128,19 @@ def export_products_csv(
     )
     column_ids = [part.strip() for part in columns.split(",")] if columns else None
     try:
-        return ExportService(session).products_csv(
+        return ExportService(session).products_xlsx(
             filters=filters,
             sort=sort,
             columns=column_ids,
             market=market,
-            scope=scope,
-            excel_sep=_excel_sep(request),
         )
     except ExportTooLargeError:
         return _too_large()
 
 
 @router.get(
-    "/exports/reports/{kind}.csv",
-    summary="Export a sales or purchase report as CSV",
+    "/exports/reports/{kind}.xlsx",
+    summary="Export a sales or purchase report as Excel",
     description=(
         f"{_EXPORT_DESCRIPTION} The file mirrors the active report filters and "
         "the selected `view`: `invoice` exports one row per invoice (number, "
@@ -161,8 +149,7 @@ def export_products_csv(
     ),
     responses={422: VALIDATION_ERROR},
 )
-def export_report_csv(
-    request: Request,
+def export_report_xlsx(
     kind: ReportKind,
     period: str = Query(
         default="30_days",
@@ -187,7 +174,7 @@ def export_report_csv(
     session: Session = Depends(get_db_readonly),  # noqa: B008
 ) -> Response:
     try:
-        return ExportService(session).report_csv(
+        return ExportService(session).report_xlsx(
             kind=kind,
             period=period,
             from_date=from_date,
@@ -196,7 +183,6 @@ def export_report_csv(
             top_group=top_group,
             q=q,
             view=view,
-            excel_sep=_excel_sep(request),
         )
     except CardexRangeError as exc:
         raise HTTPException(
@@ -206,16 +192,15 @@ def export_report_csv(
 
 
 @router.get(
-    "/exports/competitor-listings.csv",
-    summary="Export competitor listings as CSV",
+    "/exports/competitor-listings.xlsx",
+    summary="Export competitor listings as Excel",
     description=(
         f"{_EXPORT_DESCRIPTION} Product filters (q, groups, price, stock) limit "
         "which products contribute their competitor links."
     ),
     responses={409: CONFLICT, 422: VALIDATION_ERROR},
 )
-def export_competitor_listings_csv(
-    request: Request,
+def export_competitor_listings_xlsx(
     q: str = Query(default="", description="Case-insensitive match on product name/SKU/groups."),
     category_id: int | None = Query(default=None, ge=1, description="Exact category id."),
     top_group: list[TopGroup] | None = Query(  # noqa: B008
@@ -257,12 +242,11 @@ def export_competitor_listings_csv(
         in_stock=in_stock,
     )
     try:
-        return ExportService(session).competitor_listings_csv(
+        return ExportService(session).competitor_listings_xlsx(
             filters=filters,
             store=store,
             status=status,
             is_active=is_active,
-            excel_sep=_excel_sep(request),
         )
     except ExportTooLargeError:
         return _too_large()

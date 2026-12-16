@@ -1,4 +1,4 @@
-"""CSV exports — presentation rows for products and competitor listings.
+"""Excel exports — presentation rows for products and competitor listings.
 
 Exports are user-facing files: Persian headers, Persian digits, Jalali dates.
 The JSON API keeps machine values; this module is the deliberate exception
@@ -11,10 +11,9 @@ from collections.abc import Iterator, Sequence
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
-from fastapi.responses import StreamingResponse
+from fastapi import Response
 from sqlalchemy.orm import Session
 
-from app.core.csv_export import EXPORT_MAX_ROWS, csv_response
 from app.core.persian_format import (
     format_amount,
     format_bool,
@@ -26,6 +25,7 @@ from app.core.persian_format import (
 from app.core.top_groups import TopGroup
 from app.core.top_groups import brand_of as _brand_of
 from app.core.top_groups import top_group_of as _top_group
+from app.core.xlsx_export import EXPORT_MAX_ROWS, xlsx_response
 from app.models import CompetitorListing, Product
 from app.repositories import (
     CompetitorRepository,
@@ -103,30 +103,14 @@ class ExportTooLargeError(ValueError):
     """The filtered result exceeds EXPORT_MAX_ROWS; narrow the filters."""
 
 
+REPORT_EXPORT_FILENAMES = {
+    "sale": "sales-report",
+    "purchase": "purchase-report",
+}
+
+
 def _filename(kind: str) -> str:
-    return f"{kind}-{datetime.now(UTC).date().isoformat()}.csv"
-
-
-def _has_filters(filters: ProductFilters) -> bool:
-    return any(
-        (
-            bool(filters.query),
-            filters.category_id is not None,
-            bool(filters.top_groups),
-            bool(filters.main_group),
-            filters.min_price is not None,
-            filters.max_price is not None,
-            bool(filters.competitor_store),
-            filters.min_competitor_price is not None,
-            filters.max_competitor_price is not None,
-            bool(filters.pricing_mode),
-            filters.pinned is not None,
-            filters.min_stock is not None,
-            filters.max_stock is not None,
-            filters.in_stock is not None,
-            filters.price_alert_percent is not None,
-        )
-    )
+    return f"{kind}-{datetime.now(UTC).date().isoformat()}.xlsx"
 
 
 def _to_toman(price: float | Decimal | None, currency: str | None) -> Decimal | None:
@@ -139,14 +123,14 @@ def _to_toman(price: float | Decimal | None, currency: str | None) -> Decimal | 
 def _round_half_up(value: float) -> int:
     """Round money half away from zero, like the browser's `Math.round`.
 
-    Python's built-in `round` is banker's rounding, which made the CSV export
+    Python's built-in `round` is banker's rounding, which made the Excel export
     disagree with the table by one toman for exact .5 amounts.
     """
     return int(Decimal(str(value)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
 def _cheapest_priced(available: list[CompetitorPriceOut]) -> CompetitorPriceOut | None:
-    """Lowest-priced link in toman — the table's `best` rule, reused by the CSV."""
+    """Lowest-priced link in toman — the table's `best` rule, reused by the Excel export."""
     winner: CompetitorPriceOut | None = None
     winner_amount: Decimal | None = None
     for price in available:
@@ -229,34 +213,13 @@ def _apply_price_bounds(
 
 
 def _normalize_columns(columns: list[str] | None) -> list[str]:
+    # The row-number column is a table aid only and is never exported.
+    defaults = [col for col in PRODUCT_TABLE_COLUMNS if col != "row"]
     if not columns:
-        return list(PRODUCT_TABLE_COLUMNS)
-    allowed = set(PRODUCT_TABLE_COLUMNS)
+        return defaults
+    allowed = set(defaults)
     selected = [col for col in columns if col in allowed]
-    if not selected:
-        selected = list(PRODUCT_TABLE_COLUMNS)
-    # Always include row number as the first column in the export.
-    if "row" in selected:
-        selected = ["row"] + [col for col in selected if col != "row"]
-    else:
-        selected = ["row"] + selected
-    return selected
-
-
-# Virtual output columns: for the full export, "competitor_price" expands to
-# show both appliance markets side by side (the filtered export keeps the
-# selected market only).
-_ALL_COMPETITOR_COLUMNS = ("competitor_price_digikala", "competitor_price_technolife")
-
-
-def _output_columns(selected: list[str], *, scope: str | None) -> list[str]:
-    out: list[str] = []
-    for col in selected:
-        if col == "competitor_price" and scope == "all":
-            out.extend(_ALL_COMPETITOR_COLUMNS)
-        else:
-            out.append(col)
-    return out
+    return selected or defaults
 
 
 def _header_for(column: str, market: str) -> str:
@@ -266,7 +229,6 @@ def _header_for(column: str, market: str) -> str:
     # source explicitly so a gap or daily change cannot be read as "both".
     cheapest = market == "best"
     headers = {
-        "row": "ردیف",
         "name": "نام",
         "sku": "کد",
         "category": "دسته‌بندی",
@@ -274,8 +236,6 @@ def _header_for(column: str, market: str) -> str:
         "unit": "واحد",
         "price": "قیمت (تومان)",
         "competitor_price": ("قیمت ارزانترین رقیب" if cheapest else f"قیمت رقبا ({market_label})"),
-        "competitor_price_digikala": "قیمت رقبا (دیجی‌کالا)",
-        "competitor_price_technolife": "قیمت رقبا (تکنولایف)",
         "price_diff": ("اختلاف قیمت با ارزانترین رقیب" if cheapest else "اختلاف قیمت با رقبا"),
         "suggested_price": "قیمت پیشنهادی (تومان)",
         "suggested_price_change": (
@@ -294,16 +254,14 @@ class ExportService:
 
     # ── products ────────────────────────────────────────────────────────
 
-    def products_csv(
+    def products_xlsx(
         self,
         *,
         filters: ProductFilters,
         sort: ProductSort,
         columns: list[str] | None = None,
         market: str | None = None,
-        scope: str | None = None,
-        excel_sep: bool = False,
-    ) -> StreamingResponse:
+    ) -> Response:
         if self._products.count(filters=filters) > EXPORT_MAX_ROWS:
             raise ExportTooLargeError
         settings = SettingsService(self._session)
@@ -320,26 +278,28 @@ class ExportService:
         if selected_market not in MARKET_LABELS:
             selected_market = "digikala"
         selected_columns = _normalize_columns(columns)
-        output_columns = _output_columns(selected_columns, scope=scope)
-        # Persian output is RTL: columns are emitted right-to-left so the first
-        # logical column (ردیف) appears at the visual right edge.
-        rtl_columns = list(reversed(output_columns))
-        headers = tuple(_header_for(col, selected_market) for col in rtl_columns)
+        # The worksheet is RTL, so logical order puts the first column at the
+        # visual right edge without reversing the data.
+        headers = tuple(_header_for(col, selected_market) for col in selected_columns)
         rows = self._product_rows(
             filters=filters,
             sort=sort,
             threshold=threshold,
             weights=weights,
             market=selected_market,
-            columns=rtl_columns,
+            columns=selected_columns,
         )
-        if scope == "filtered" or (scope is None and _has_filters(filters)):
-            filename_kind = "products-filtered"
-        elif scope == "all":
-            filename_kind = "products-all"
-        else:
-            filename_kind = "products"
-        return csv_response(_filename(filename_kind), headers, rows, excel_sep=excel_sep)
+        money_columns = tuple(
+            index
+            for index, column in enumerate(selected_columns)
+            if column in {"price", "competitor_price", "suggested_price"}
+        )
+        return xlsx_response(
+            _filename("products"),
+            headers,
+            rows,
+            money_columns=money_columns,
+        )
 
     def _product_rows(
         self,
@@ -352,13 +312,10 @@ class ExportService:
         columns: list[str],
     ) -> Iterator[Sequence[str]]:
         competitors = CompetitorService(self._session)
-        row_number = 0
         for batch in self._products.iter_batches(filters=filters, sort=sort):
             prices = competitors.prices_for_products({product.id for product in batch})
             for product in batch:
-                row_number += 1
                 yield self._product_row(
-                    row_number=row_number,
                     product=product,
                     prices=prices.get(product.id, []),
                     threshold=threshold,
@@ -370,7 +327,6 @@ class ExportService:
     def _product_row(
         self,
         *,
-        row_number: int,
         product: Product,
         prices: list[CompetitorPriceOut],
         threshold: int,
@@ -387,21 +343,8 @@ class ExportService:
         # consuming the picked price differs.
         tracked_stores = stores_for_top_group(top)
 
-        def competitor_text(store: str | None) -> str:
-            competitor = next((p for p in prices if p.store == store), None) if store else None
-            amount: float | None = None
-            if competitor and competitor.price is not None:
-                toman = _to_toman(competitor.price, competitor.currency)
-                if toman is not None:
-                    amount = float(toman)
-            fresh = bool(competitor and competitor.is_fresh and amount is not None)
-            if fresh and amount is not None:
-                return format_amount(amount)
-            status = competitor.status if competitor else None
-            return COMPETITOR_STATUS_LABELS.get(str(status) if status else "", "لینک ثبت نشده")
-
         if market == "best":
-            # The CSV column is labelled "cheapest rival", so use the same rule
+            # The Excel column is labelled "cheapest rival", so use the same rule
             # as the table: the priced link with the lowest toman amount. When
             # nothing is priced, keep the first link so its status is displayed.
             linked = [
@@ -482,7 +425,6 @@ class ExportService:
         brand_text = " - ".join(brand_parts) if brand_parts else "—"
 
         values = {
-            "row": format_amount(row_number),
             "name": product.name,
             "sku": product.sku,
             "category": top or "—",
@@ -490,8 +432,6 @@ class ExportService:
             "unit": product.unit_name or "—",
             "price": format_amount(product.price),
             "competitor_price": competitor_price_text,
-            "competitor_price_digikala": (competitor_text("digikala") if exact_mode else "—"),
-            "competitor_price_technolife": (competitor_text("technolife") if exact_mode else "—"),
             "price_diff": price_diff_text,
             "suggested_price": suggested_text,
             "suggested_price_change": daily_change_text,
@@ -501,15 +441,14 @@ class ExportService:
 
     # ── competitor listings ─────────────────────────────────────────────
 
-    def competitor_listings_csv(
+    def competitor_listings_xlsx(
         self,
         *,
         filters: ProductFilters,
         store: str | None,
         status: str | None,
         is_active: bool | None,
-        excel_sep: bool = False,
-    ) -> StreamingResponse:
+    ) -> Response:
         total = self._listings.count_export(
             filters=filters,
             store=store,
@@ -524,14 +463,16 @@ class ExportService:
             status=status,
             is_active=is_active,
         )
-        # RTL CSV: mirror the table order right-to-left like the products export.
-        headers = tuple(reversed(LISTING_HEADERS))
-        rtl_rows = (list(reversed(row)) for row in rows)
-        return csv_response(
+        money_columns = tuple(
+            index
+            for index, header in enumerate(LISTING_HEADERS)
+            if header in {"قیمت مؤثر (تومان)", "قیمت قبلی"}
+        )
+        return xlsx_response(
             _filename("competitor-listings"),
-            headers,
-            rtl_rows,
-            excel_sep=excel_sep,
+            LISTING_HEADERS,
+            rows,
+            money_columns=money_columns,
         )
 
     def _listing_rows(
@@ -590,7 +531,7 @@ class ExportService:
 
     # ── reports ─────────────────────────────────────────────────────────
 
-    def report_csv(
+    def report_xlsx(
         self,
         *,
         kind: ReportKind,
@@ -601,9 +542,8 @@ class ExportService:
         top_group: TopGroup | None,
         q: str,
         view: ReportView,
-        excel_sep: bool = False,
-    ) -> StreamingResponse:
-        """CSV for the active report filters, in the same view the page shows."""
+    ) -> Response:
+        """Excel for the active report filters, in the same view the page shows."""
         report = ReportService(self._session).get(
             kind=kind,
             period=period,
@@ -615,7 +555,7 @@ class ExportService:
             view=view,
         )
         quantity_header = "تعداد فروخته‌شده" if kind == "sale" else "تعداد خریداری‌شده"
-        filename = _filename(f"report-{kind}")
+        filename = _filename(REPORT_EXPORT_FILENAMES[kind])
         if view == "product":
             product_headers = (
                 "کالا",
@@ -624,43 +564,35 @@ class ExportService:
                 "مبلغ (تومان)",
                 "سهم مبلغ",
             )
-            return csv_response(
+            return xlsx_response(
                 filename,
-                tuple(reversed(product_headers)),
+                product_headers,
                 (
-                    tuple(
-                        reversed(
-                            (
-                                product.name,
-                                product.sku or "",
-                                format_amount(product.quantity),
-                                format_amount(product.amount),
-                                f"{format_amount(product.share_percent)}٪",
-                            )
-                        )
+                    (
+                        product.name,
+                        product.sku or "",
+                        format_amount(product.quantity),
+                        format_amount(product.amount),
+                        f"{format_amount(product.share_percent)}٪",
                     )
                     for product in report.products
                 ),
-                excel_sep=excel_sep,
+                money_columns=(3,),
             )
 
         def invoice_rows() -> Iterator[Sequence[str]]:
             for invoice in report.invoices:
-                yield tuple(
-                    reversed(
-                        (
-                            (format_amount(invoice.number) if invoice.number is not None else ""),
-                            format_amount(invoice.amount),
-                            to_persian_digits(invoice.sale_type_title or ""),
-                            format_jalali_date(invoice.date),
-                            invoice.counterparty or "",
-                        )
-                    )
+                yield (
+                    (format_amount(invoice.number) if invoice.number is not None else ""),
+                    format_amount(invoice.amount),
+                    to_persian_digits(invoice.sale_type_title or ""),
+                    format_jalali_date(invoice.date),
+                    invoice.counterparty or "",
                 )
 
-        return csv_response(
+        return xlsx_response(
             filename,
-            tuple(reversed(REPORT_INVOICE_HEADERS)),
+            REPORT_INVOICE_HEADERS,
             invoice_rows(),
-            excel_sep=excel_sep,
+            money_columns=(1,),
         )

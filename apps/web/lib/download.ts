@@ -1,4 +1,4 @@
-/* CSV download helper — keeps session cookies and API error messages intact.
+/* File download helper — keeps session cookies and API error messages intact.
 
    The typed JSON client (`api.ts`) always sets `Content-Type: application/json`
    and parses a body, so downloads go through this small dedicated path. */

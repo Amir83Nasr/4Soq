@@ -340,12 +340,12 @@ export function ReportDetail({
     setPeriod("30_days")
   }
 
-  async function exportCsv() {
+  async function exportExcel() {
     setExporting(true)
     try {
       await downloadFile(
         api.reportExportUrl(kind, filters),
-        `report-${kind}.csv`,
+        kind === "sale" ? "sales-report.xlsx" : "purchase-report.xlsx",
         {
           onUnauthorized: goLogin,
         }
@@ -460,7 +460,7 @@ export function ReportDetail({
             <Button
               type="button"
               variant="outline"
-              onClick={() => void exportCsv()}
+              onClick={() => void exportExcel()}
               disabled={exporting}
               className="h-11 gap-2 md:h-8"
             >

@@ -4128,14 +4128,14 @@
         }
       }
     },
-    "/api/v1/exports/products.csv": {
+    "/api/v1/exports/products.xlsx": {
       "get": {
         "tags": [
           "Exports"
         ],
-        "summary": "Export products as CSV",
-        "description": "Streams a UTF-8 CSV (with BOM, comma-separated) for Excel. Headers, digits, and dates are Persian/Jalali, unlike the JSON API. Filters mirror `GET /products`; omit them for a full export. The file is capped at 50,000 rows (`export_too_large` above that).",
-        "operationId": "export_products_csv",
+        "summary": "Export products as Excel",
+        "description": "Downloads a right-to-left Excel workbook (.xlsx) with a frozen header row. Headers and dates are Persian/Jalali; numeric cells use Latin digits so Excel can calculate with them. Filters mirror `GET /products`; omit them for a full export. The file is capped at 50,000 rows (`export_too_large` above that).",
+        "operationId": "export_products_xlsx",
         "security": [
           {
             "SessionCookie": []
@@ -4489,28 +4489,6 @@
               "title": "Market"
             },
             "description": "Selected competitor market for competitor/suggested columns."
-          },
-          {
-            "name": "scope",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "filtered",
-                    "all"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Export mode hint for the default filename (filtered vs all).",
-              "title": "Scope"
-            },
-            "description": "Export mode hint for the default filename (filtered vs all)."
           }
         ],
         "responses": {
@@ -4555,14 +4533,14 @@
         }
       }
     },
-    "/api/v1/exports/reports/{kind}.csv": {
+    "/api/v1/exports/reports/{kind}.xlsx": {
       "get": {
         "tags": [
           "Exports"
         ],
-        "summary": "Export a sales or purchase report as CSV",
-        "description": "Streams a UTF-8 CSV (with BOM, comma-separated) for Excel. Headers, digits, and dates are Persian/Jalali, unlike the JSON API. Filters mirror `GET /products`; omit them for a full export. The file is capped at 50,000 rows (`export_too_large` above that). The file mirrors the active report filters and the selected `view`: `invoice` exports one row per invoice (number, invoice amount, sale type, date, counterparty); `product` exports the aggregated product table (product, SKU, quantity, amount, share).",
-        "operationId": "export_report_csv",
+        "summary": "Export a sales or purchase report as Excel",
+        "description": "Downloads a right-to-left Excel workbook (.xlsx) with a frozen header row. Headers and dates are Persian/Jalali; numeric cells use Latin digits so Excel can calculate with them. Filters mirror `GET /products`; omit them for a full export. The file is capped at 50,000 rows (`export_too_large` above that). The file mirrors the active report filters and the selected `view`: `invoice` exports one row per invoice (number, invoice amount, sale type, date, counterparty); `product` exports the aggregated product table (product, SKU, quantity, amount, share).",
+        "operationId": "export_report_xlsx",
         "security": [
           {
             "SessionCookie": []
@@ -4730,14 +4708,14 @@
         }
       }
     },
-    "/api/v1/exports/competitor-listings.csv": {
+    "/api/v1/exports/competitor-listings.xlsx": {
       "get": {
         "tags": [
           "Exports"
         ],
-        "summary": "Export competitor listings as CSV",
-        "description": "Streams a UTF-8 CSV (with BOM, comma-separated) for Excel. Headers, digits, and dates are Persian/Jalali, unlike the JSON API. Filters mirror `GET /products`; omit them for a full export. The file is capped at 50,000 rows (`export_too_large` above that). Product filters (q, groups, price, stock) limit which products contribute their competitor links.",
-        "operationId": "export_competitor_listings_csv",
+        "summary": "Export competitor listings as Excel",
+        "description": "Downloads a right-to-left Excel workbook (.xlsx) with a frozen header row. Headers and dates are Persian/Jalali; numeric cells use Latin digits so Excel can calculate with them. Filters mirror `GET /products`; omit them for a full export. The file is capped at 50,000 rows (`export_too_large` above that). Product filters (q, groups, price, stock) limit which products contribute their competitor links.",
+        "operationId": "export_competitor_listings_xlsx",
         "security": [
           {
             "SessionCookie": []
@@ -10014,7 +9992,7 @@
     },
     {
       "name": "Exports",
-      "description": "CSV downloads for the catalog, competitor listings, and reports."
+      "description": "Excel (.xlsx) downloads for the catalog, competitor listings, and reports."
     },
     {
       "name": "Integrations",

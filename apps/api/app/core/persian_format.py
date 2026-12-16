@@ -1,8 +1,9 @@
-"""Persian display formatting for CSV exports.
+"""Persian display formatting for Excel exports.
 
-Machine values stay canonical in the database and the JSON API. Exports are
-end-user files, so they carry Persian digits and Jalali dates — the same rules
-the UI applies at render time (AGENTS.md §6). Never persist these strings.
+Machine values stay canonical in the database and the JSON API. These helpers
+produce UI-style Persian display strings; the Excel writer normalises digits to
+Latin and real numeric cells at the export boundary (AGENTS.md §6). Never
+persist these strings.
 """
 
 from __future__ import annotations

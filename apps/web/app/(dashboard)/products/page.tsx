@@ -34,10 +34,7 @@ import { toSuggestedPriceWeights } from "@/lib/suggested-price"
 import { useSession } from "@/components/auth/session-provider"
 import { ParsinaSyncPanel } from "@/components/data/parsina-sync-panel"
 import { CompetitorSyncPanel } from "@/components/data/competitor-sync-panel"
-import {
-  ExportCsvMenu,
-  type ExportCsvOption,
-} from "@/components/data/export-csv-menu"
+import { ExportButton } from "@/components/data/export-button"
 import { ProductDetailDialog } from "./_components/product-dialogs"
 import {
   ProductsCards,
@@ -232,31 +229,6 @@ function ProductsPageContent() {
     return filters
   }, [view, threshold])
 
-  const exportOptions: ExportCsvOption[] = [
-    {
-      label: "خروجی نمای فعلی جدول",
-      description: "ردیف‌های منطبق با فیلترها و ستون‌های نمایش‌داده‌شده",
-      buildUrl: () =>
-        api.productExportUrl(exportFilters, {
-          columns: visibleColumns,
-          market: view.market,
-          scope: "filtered",
-        }),
-    },
-    {
-      label: "خروجی همه محصولات",
-      description:
-        "همه ردیف‌ها بدون فیلتر، مرتب بر اساس دسته‌بندی، با ستون‌های نمایش‌داده‌شده",
-      buildUrl: () =>
-        api.productExportUrl(
-          // The all-export drops the view filters; group rows by section instead
-          // of using the API's newest-first default.
-          { sort: "category" },
-          { columns: visibleColumns, market: view.market, scope: "all" }
-        ),
-    },
-  ]
-
   return (
     <>
       <PageHeader
@@ -268,7 +240,15 @@ function ProductsPageContent() {
                 matches the device — no hydration-time swap that briefly shows
                 the desktop toolbar (the full filter list) on mobile. */}
             <div className="hidden md:flex">
-              <ExportCsvMenu options={exportOptions} onUnauthorized={goLogin} />
+              <ExportButton
+                buildUrl={() =>
+                  api.productExportUrl(exportFilters, {
+                    columns: visibleColumns,
+                    market: view.market,
+                  })
+                }
+                onUnauthorized={goLogin}
+              />
             </div>
             {canManage ? (
               <>
@@ -295,9 +275,14 @@ function ProductsPageContent() {
           {...filterProps}
           activeCount={activeFilterCount}
           exportMenu={
-            <ExportCsvMenu
+            <ExportButton
               compact
-              options={exportOptions}
+              buildUrl={() =>
+                api.productExportUrl(exportFilters, {
+                  columns: visibleColumns,
+                  market: view.market,
+                })
+              }
               onUnauthorized={goLogin}
             />
           }

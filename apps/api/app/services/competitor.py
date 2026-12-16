@@ -228,7 +228,7 @@ class CompetitorService:
         return [self._out(row, changes.get(row.id)) for row in rows]
 
     def details_for_listings(self, rows: list[CompetitorListing]) -> list[CompetitorListingOut]:
-        """Effective fields for a batch (API detail + CSV export share this).
+        """Effective fields for a batch (API detail + Excel export share this).
 
         Loads daily changes for the whole batch in one query instead of one
         lookup per listing.

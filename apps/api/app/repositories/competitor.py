@@ -249,7 +249,7 @@ class CompetitorRepository:
         is_active: bool | None,
         batch_size: int = 500,
     ) -> Iterator[list[tuple[CompetitorListing, Product]]]:
-        """Stream listing + product pairs for CSV export, no row cap here."""
+        """Stream listing + product pairs for Excel export, no row cap here."""
         stmt = (
             self._export_select(
                 filters=filters,

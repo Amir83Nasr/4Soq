@@ -560,19 +560,19 @@ export const api = {
     // sizes above 500, so sending 3000 would 422 and empty the table.
     return request<ProductPage>(`/api/v1/products${buildProductParams(params)}`)
   },
-  /** CSV download URL — pass to `downloadFile`; never to `request`. */
+  /** Excel download URL — pass to `downloadFile`; never to `request`. */
   productExportUrl(
     params: ProductFilters = {},
     options: ProductExportOptions = {}
   ) {
-    return `/api/v1/exports/products.csv${buildProductExportParams(params, options)}`
+    return `/api/v1/exports/products.xlsx${buildProductExportParams(params, options)}`
   },
-  /** CSV download URL for competitor links; product filters narrow the rows. */
+  /** Excel download URL for competitor links; product filters narrow the rows. */
   competitorListingsExportUrl(
     params: ProductFilters = {},
     filters: CompetitorExportFilters = {}
   ) {
-    return `/api/v1/exports/competitor-listings.csv${buildCompetitorListingsExportParams(params, filters)}`
+    return `/api/v1/exports/competitor-listings.xlsx${buildCompetitorListingsExportParams(params, filters)}`
   },
   updateProductPriceBounds(id: number, payload: ProductPriceBoundsUpdate) {
     return request<ProductOut>(`/api/v1/products/${id}/price-bounds`, {
@@ -704,9 +704,9 @@ export const api = {
   report(kind: ReportKind, filters: ReportFilters = {}) {
     return request<ReportOut>(`/api/v1/reports/${kind}${reportQuery(filters)}`)
   },
-  /** CSV download URL — pass to `downloadFile`; never to `request`. */
+  /** Excel download URL — pass to `downloadFile`; never to `request`. */
   reportExportUrl(kind: ReportKind, filters: ReportFilters = {}) {
-    return `/api/v1/exports/reports/${kind}.csv${reportQuery(filters)}`
+    return `/api/v1/exports/reports/${kind}.xlsx${reportQuery(filters)}`
   },
   productGroups() {
     return request<string[]>("/api/v1/products/groups")
@@ -779,7 +779,7 @@ function statusRequest<T>(path: string, signal: AbortSignal): Promise<T> {
   return request<T>(path, { signal })
 }
 
-/** Report filters → the shared query string for the page and CSV export. */
+/** Report filters → the shared query string for the page and Excel export. */
 function reportQuery(filters: ReportFilters): string {
   const params = new URLSearchParams({ period: filters.period ?? "30_days" })
   if (filters.period === "custom" && filters.from_date && filters.to_date) {

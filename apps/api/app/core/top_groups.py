@@ -1,7 +1,7 @@
 """Catalog sections (تقسیم‌بندی) — one classification rule for the whole app.
 
 Parsina `mainGroupName` values are grouped into the sections shown by the
-products table, list filters, dashboard, and CSV exports:
+products table, list filters, dashboard, and Excel exports:
 
 - فرش / مبلمان — the two tracking-only sections (daily price change).
 - لوازم خانگی — every remaining group that is not digital.

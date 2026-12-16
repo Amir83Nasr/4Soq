@@ -1,26 +1,25 @@
-"""CSV exports — headers, filters, Persian formatting, and access rules."""
+"""Excel exports — headers, filters, Persian formatting, and access rules."""
 
-import csv
 import io
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 from pytest import MonkeyPatch
 
 from app.core.persian_format import format_amount, format_jalali_datetime, format_percent
 from app.services import exports as export_service
-from tests.helpers import login, seed
+from tests.helpers import login, seed, xlsx_rows
 
 
 def _rows(response: object) -> list[list[str]]:
-    content: bytes = response.content  # type: ignore[attr-defined]
-    assert content.startswith(b"\xef\xbb\xbf"), "CSV must start with a UTF-8 BOM"
-    text = content.decode("utf-8-sig")
-    # RTL hint (U+200F) may follow the BOM.
-    if text.startswith("\u200f"):
-        text = text[1:]
-    return list(csv.reader(io.StringIO(text)))
+    return xlsx_rows(response)
+
+
+def _sheet(response: Any) -> Any:
+    return load_workbook(io.BytesIO(response.content)).active
 
 
 def _product_id(
@@ -40,7 +39,7 @@ def _product_id(
 
 
 def _listing_export(client: TestClient, **params: str | bool) -> list[list[str]]:
-    return _rows(client.get("/api/v1/exports/competitor-listings.csv", params=params))
+    return _rows(client.get("/api/v1/exports/competitor-listings.xlsx", params=params))
 
 
 def _add_manual_listing(
@@ -65,61 +64,87 @@ def _add_manual_listing(
     return listing_id
 
 
-def test_windows_excel_exports_include_sep_directive(client: TestClient) -> None:
+def test_exports_are_rtl_xlsx_workbooks(client: TestClient) -> None:
     seed(client)
-    windows = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-    response = client.get("/api/v1/exports/products.csv", headers=windows)
+    response = client.get("/api/v1/exports/products.xlsx")
     assert response.status_code == 200, response.text
-    assert response.content.startswith(b"\xff\xfe" + "sep=,\r\n‏".encode("utf-16-le"))
-    rows = list(csv.reader(io.StringIO(response.content.decode("utf-16"))))
-    assert rows[0] == ["sep=", ""]
-    assert rows[1][-1] == "ردیف"
+    assert response.content.startswith(b"PK")
+    assert response.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    sheet = _sheet(response)
+    assert sheet.sheet_view.rightToLeft is True
+    rows = _rows(response)
+    assert rows[0][0] == "نام"
+    assert "ردیف" not in rows[0]
+    assert rows[0][-1] == "واحد"
+    for sheet_row in sheet.iter_rows():
+        for cell in sheet_row:
+            if cell.value is None:
+                continue
+            assert cell.alignment.horizontal == "center"
+            assert cell.alignment.vertical == "center"
 
-    mac = client.get("/api/v1/exports/products.csv")
-    assert not mac.content.startswith(b"\xef\xbb\xbfsep=")
+
+def test_products_xlsx_writes_numeric_cells_as_numbers(client: TestClient) -> None:
+    seed(client)
+    response = client.get("/api/v1/exports/products.xlsx")
+    sheet = _sheet(response)
+    header_row = next(sheet.iter_rows(max_row=1))
+    headers = [cell.value for cell in header_row]
+    assert "ردیف" not in headers
+    price_col = headers.index("قیمت (تومان)")
+    stock_col = headers.index("موجودی")
+    rows = list(sheet.iter_rows(min_row=2, values_only=True))
+    # Money and stock are real Excel numbers with Latin digits.
+    assert all(isinstance(row[price_col], int) for row in rows)
+    assert all(isinstance(row[stock_col], int) for row in rows)
+    # Price cells keep their numeric value and display three-digit grouping.
+    price_cell = sheet.cell(row=2, column=price_col + 1)
+    assert price_cell.number_format == "#,##0"
+    assert price_cell.alignment.horizontal == "center"
+    assert price_cell.font.name == "Tahoma"
+    assert price_cell.font.scheme is None
 
 
 def test_report_and_listing_exports_use_rtl_column_order(client: TestClient) -> None:
     product_id = _product_id(client)
     _add_manual_listing(client, product_id)
 
-    listing = _rows(client.get("/api/v1/exports/competitor-listings.csv"))
-    assert listing[0][-1] == "شناسه محصول"
-    assert listing[1][-1] == "۱"
+    listing_response = client.get("/api/v1/exports/competitor-listings.xlsx")
+    listing = _rows(listing_response)
+    assert listing[0][0] == "شناسه محصول"
+    assert listing[1][0] == "1"
+    assert _sheet(listing_response).sheet_view.rightToLeft is True  # type: ignore[attr-defined]
 
-    report = _rows(client.get("/api/v1/exports/reports/sale.csv", params={"period": "30_days"}))
-    assert report[0][-1] == "شماره فاکتور"
+    report_response = client.get("/api/v1/exports/reports/sale.xlsx", params={"period": "30_days"})
+    report = _rows(report_response)
+    assert report[0][0] == "شماره فاکتور"
+    assert _sheet(report_response).sheet_view.rightToLeft is True  # type: ignore[attr-defined]
 
 
 def test_exports_require_auth(client: TestClient) -> None:
-    assert client.get("/api/v1/exports/products.csv").status_code == 401
-    assert client.get("/api/v1/exports/competitor-listings.csv").status_code == 401
+    assert client.get("/api/v1/exports/products.xlsx").status_code == 401
+    assert client.get("/api/v1/exports/competitor-listings.xlsx").status_code == 401
 
 
-def test_products_csv_mirrors_visible_table_columns(client: TestClient) -> None:
+def test_products_xlsx_mirrors_visible_table_columns(client: TestClient) -> None:
     seed(client)
-    response = client.get("/api/v1/exports/products.csv")
+    response = client.get("/api/v1/exports/products.xlsx")
 
     assert response.status_code == 200, response.text
-    assert response.headers["content-type"].startswith("text/csv")
     assert response.headers["content-disposition"].startswith('attachment; filename="products-')
-    assert response.content.startswith(b"\xef\xbb\xbf\xe2\x80\x8f")
-
-    all_response = client.get("/api/v1/exports/products.csv", params={"scope": "all"})
-    assert all_response.headers["content-disposition"].startswith(
-        'attachment; filename="products-all-'
-    )
+    assert response.headers["content-disposition"].endswith('.xlsx"')
 
     rows = _rows(response)
     headers = rows[0]
-    # RTL export: columns start from the right, so ردیف is the rightmost column.
-    assert headers[-1] == "ردیف"
-    # CSV is the RTL table mirrored left-to-right: the daily change column sits
-    # to the right of the suggested price in the table, so it comes after it here.
-    assert headers.index("قیمت پیشنهادی (تومان)") < headers.index("تغییرات قیمت ارزانترین رقیب")
-    # RTL export: واحد sits immediately to the left of موجودی.
-    assert headers[0] == "واحد"
-    assert headers[1] == "موجودی"
+    # The sheet is right-to-left: logical column A (نام) sits at the visual right.
+    assert headers[0] == "نام"
+    assert "ردیف" not in headers
+    assert headers.index("تغییرات قیمت ارزانترین رقیب") < headers.index("قیمت پیشنهادی (تومان)")
+    # واحد stays last so it sits immediately to the left of موجودی in RTL.
+    assert headers[-2] == "موجودی"
+    assert headers[-1] == "واحد"
     assert "قیمت (تومان)" in headers
     assert "موجودی" in headers
     # Database/internal columns must not be exported.
@@ -132,28 +157,24 @@ def test_products_csv_mirrors_visible_table_columns(client: TestClient) -> None:
     assert len(rows) == 4  # header + the three seeded products
     by_sku = {row[headers.index("کد")]: row for row in rows[1:]}
     tea = by_sku["TEA-1"]
-    assert tea[headers.index("قیمت (تومان)")] == "۱۰۰"
-    assert tea[headers.index("موجودی")] == "۵"
-    # Row numbers are sequential in export order (default sort newest: by id desc).
-    assert [row[headers.index("ردیف")] for row in rows[1:]] == ["۱", "۲", "۳"]
+    assert tea[headers.index("قیمت (تومان)")] == "100"
+    assert tea[headers.index("موجودی")] == "5"
 
 
-def test_products_csv_applies_filters_and_sort(client: TestClient) -> None:
+def test_products_xlsx_applies_filters_and_sort(client: TestClient) -> None:
     seed(client)
-    response = client.get("/api/v1/exports/products.csv", params={"q": "CHE-1"})
-    assert response.headers["content-disposition"].startswith(
-        'attachment; filename="products-filtered-'
-    )
+    response = client.get("/api/v1/exports/products.xlsx", params={"q": "CHE-1"})
+    assert response.headers["content-disposition"].startswith('attachment; filename="products-')
     filtered = _rows(response)
     headers = filtered[0]
     assert [row[headers.index("کد")] for row in filtered[1:]] == ["CHE-1"]
 
-    cheapest = _rows(client.get("/api/v1/exports/products.csv", params={"sort": "cheapest"}))
+    cheapest = _rows(client.get("/api/v1/exports/products.xlsx", params={"sort": "cheapest"}))
     headers = cheapest[0]
     assert cheapest[1][headers.index("کد")] == "TEA-1"
 
 
-def test_products_csv_respects_visible_columns_and_market(client: TestClient) -> None:
+def test_products_xlsx_respects_visible_columns_and_market(client: TestClient) -> None:
     from sqlalchemy.orm import Session
 
     from app.core.database import get_engine
@@ -170,7 +191,7 @@ def test_products_csv_respects_visible_columns_and_market(client: TestClient) ->
     _add_manual_listing(client, product_id)
 
     response = client.get(
-        "/api/v1/exports/products.csv",
+        "/api/v1/exports/products.xlsx",
         params={
             "columns": "name,sku,price,price_diff,competitor_price,stock,unit",
             "market": "digikala",
@@ -179,50 +200,39 @@ def test_products_csv_respects_visible_columns_and_market(client: TestClient) ->
     assert response.status_code == 200, response.text
     rows = _rows(response)
     headers = rows[0]
-    # RTL export: ردیف is the rightmost column and the rest follow in RTL order.
     assert headers == [
-        "واحد",
-        "موجودی",
-        "قیمت رقبا (دیجی‌کالا)",
-        "اختلاف قیمت با رقبا",
-        "قیمت (تومان)",
-        "کد",
         "نام",
-        "ردیف",
+        "کد",
+        "قیمت (تومان)",
+        "اختلاف قیمت با رقبا",
+        "قیمت رقبا (دیجی‌کالا)",
+        "موجودی",
+        "واحد",
     ]
     row = rows[1]
-    assert row[headers.index("ردیف")] == "۱"
     assert row[headers.index("نام")] == "یخچال آزمایشی"
-    assert row[headers.index("قیمت رقبا (دیجی‌کالا)")] == "۲۵۰۰۰۰۰۰"
+    assert row[headers.index("قیمت رقبا (دیجی‌کالا)")] == "25000000"
     # Base price 100m vs 25m market price → 300% more expensive.
-    assert row[headers.index("اختلاف قیمت با رقبا")] == "۳۰۰٪ گران‌تر"
-
-    scoped = client.get(
-        "/api/v1/exports/products.csv",
-        params={
-            "columns": "name,sku,price,price_diff,competitor_price,stock,unit",
-            "market": "digikala",
-            "scope": "filtered",
-        },
-    )
-    assert scoped.headers["content-disposition"].startswith(
-        'attachment; filename="products-filtered-'
-    )
+    assert row[headers.index("اختلاف قیمت با رقبا")] == "300٪ گران‌تر"
 
 
-def test_products_csv_escapes_commas_and_quotes(client: TestClient) -> None:
+def test_products_xlsx_preserves_special_characters(client: TestClient) -> None:
     tricky = 'هندزفری "سیمی", طرح جدید'
     _product_id(client, name=tricky, sku="HP-9")
-    rows = _rows(client.get("/api/v1/exports/products.csv", params={"q": "HP-9"}))
+    response = client.get("/api/v1/exports/products.xlsx", params={"q": "HP-9"})
+    rows = _rows(response)
     assert len(rows) == 2
     assert rows[1][rows[0].index("نام")] == tricky
+    # Column width follows the longest cell, not just the short header.
+    sheet = _sheet(response)
+    assert sheet.column_dimensions["A"].width >= len(tricky) + 2
 
 
-def test_competitor_listings_csv_filters_and_labels(client: TestClient) -> None:
+def test_competitor_listings_xlsx_filters_and_labels(client: TestClient) -> None:
     product_id = _product_id(client)
     _add_manual_listing(client, product_id)
 
-    response = client.get("/api/v1/exports/competitor-listings.csv")
+    response = client.get("/api/v1/exports/competitor-listings.xlsx")
     assert response.status_code == 200, response.text
     assert response.headers["content-disposition"].startswith(
         'attachment; filename="competitor-listings-'
@@ -234,7 +244,7 @@ def test_competitor_listings_csv_filters_and_labels(client: TestClient) -> None:
     assert row[headers.index("فروشگاه")] == "دیجی‌کالا"
     assert row[headers.index("وضعیت")] == "ثبت دستی"
     assert row[headers.index("فعال")] == "بله"
-    assert row[headers.index("قیمت مؤثر (تومان)")] == "۲۵۰۰۰۰۰۰"
+    assert row[headers.index("قیمت مؤثر (تومان)")] == "25000000"
     assert row[headers.index("قیمت تازه")] == "بله"
     assert row[headers.index("موجود")] == "بله"
 
@@ -243,7 +253,7 @@ def test_competitor_listings_csv_filters_and_labels(client: TestClient) -> None:
     assert len(_listing_export(client, is_active=False)) == 1
 
 
-def test_competitor_listings_csv_respects_product_filters(client: TestClient) -> None:
+def test_competitor_listings_xlsx_respects_product_filters(client: TestClient) -> None:
     seed(client)
     product_id = _product_id(client)
     _add_manual_listing(client, product_id)
@@ -256,109 +266,15 @@ def test_export_rejects_results_above_the_cap(client: TestClient, monkeypatch: M
     seed(client)
     monkeypatch.setattr(export_service, "EXPORT_MAX_ROWS", 1)
 
-    response = client.get("/api/v1/exports/products.csv")
+    response = client.get("/api/v1/exports/products.xlsx")
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "export_too_large"
 
-    listing = client.get("/api/v1/exports/competitor-listings.csv")
+    listing = client.get("/api/v1/exports/competitor-listings.xlsx")
     assert listing.status_code == 200  # zero listings still exports fine
 
 
-def test_products_csv_all_export_shows_both_competitor_markets(client: TestClient) -> None:
-    from sqlalchemy.orm import Session
-
-    from app.core.database import get_engine
-    from app.models import Product
-
-    product_id = _product_id(client)
-    with Session(get_engine()) as db:
-        product = db.get(Product, product_id)
-        assert product is not None
-        product.main_group_name = "لوازم خانگی یخچال"
-        db.commit()
-
-    _add_manual_listing(client, product_id, store="digikala", price=25_000_000)
-    _add_manual_listing(
-        client,
-        product_id,
-        store="technolife",
-        url="https://www.technolife.com/product-123456",
-        price=26_000_000,
-    )
-
-    response = client.get(
-        "/api/v1/exports/products.csv",
-        params={
-            "columns": "name,sku,competitor_price,stock",
-            "scope": "all",
-        },
-    )
-    assert response.status_code == 200, response.text
-    rows = _rows(response)
-    headers = rows[0]
-    # Full export includes both appliance competitor markets side by side.
-    assert headers.index("قیمت رقبا (دیجی‌کالا)") > headers.index("قیمت رقبا (تکنولایف)")
-    assert headers[-1] == "ردیف"
-    row = rows[1]
-    assert row[headers.index("قیمت رقبا (دیجی‌کالا)")] == "۲۵۰۰۰۰۰۰"
-    assert row[headers.index("قیمت رقبا (تکنولایف)")] == "۲۶۰۰۰۰۰۰"
-
-    filtered = client.get(
-        "/api/v1/exports/products.csv",
-        params={
-            "columns": "name,sku,competitor_price,stock",
-            "market": "digikala",
-            "scope": "filtered",
-        },
-    )
-    assert filtered.status_code == 200, filtered.text
-    filtered_headers = _rows(filtered)[0]
-    assert "قیمت رقبا (دیجی‌کالا)" in filtered_headers
-    assert "قیمت رقبا (تکنولایف)" not in filtered_headers
-
-
-def test_products_csv_all_export_names_the_cheapest_derived_columns(client: TestClient) -> None:
-    from sqlalchemy.orm import Session
-
-    from app.core.database import get_engine
-    from app.models import Product
-
-    product_id = _product_id(client)
-    with Session(get_engine()) as db:
-        product = db.get(Product, product_id)
-        assert product is not None
-        product.main_group_name = "لوازم خانگی یخچال"
-        db.commit()
-
-    _add_manual_listing(client, product_id, price=25_000_000)
-    _add_manual_listing(
-        client,
-        product_id,
-        store="technolife",
-        url="https://www.technolife.com/product-123456",
-        price=26_000_000,
-    )
-
-    rows = _rows(
-        client.get(
-            "/api/v1/exports/products.csv",
-            params={
-                "columns": "name,competitor_price,price_diff,suggested_price_change",
-                "market": "best",
-                "scope": "all",
-            },
-        )
-    )
-    headers = rows[0]
-    # Both stores still appear side by side in the all-products export.
-    assert "قیمت رقبا (دیجی‌کالا)" in headers
-    assert "قیمت رقبا (تکنولایف)" in headers
-    # The gap and daily change are computed from only the cheaper one.
-    assert "اختلاف قیمت با ارزانترین رقیب" in headers
-    assert "تغییرات قیمت ارزانترین رقیب" in headers
-
-
-def test_products_csv_best_market_uses_the_cheapest_priced_store(client: TestClient) -> None:
+def test_products_xlsx_best_market_uses_the_cheapest_priced_store(client: TestClient) -> None:
     """The "cheapest rival" column must agree with the table, not the slot order."""
     from sqlalchemy.orm import Session
 
@@ -384,7 +300,7 @@ def test_products_csv_best_market_uses_the_cheapest_priced_store(client: TestCli
 
     rows = _rows(
         client.get(
-            "/api/v1/exports/products.csv",
+            "/api/v1/exports/products.xlsx",
             params={
                 "columns": "name,competitor_price,price_diff",
                 "market": "best",
@@ -394,8 +310,8 @@ def test_products_csv_best_market_uses_the_cheapest_priced_store(client: TestCli
     headers = rows[0]
     row = rows[1]
 
-    assert row[headers.index("قیمت ارزانترین رقیب")] == "۲۵۰۰۰۰۰۰"
-    assert row[headers.index("اختلاف قیمت با ارزانترین رقیب")] == "۳۰۰٪ گران‌تر"
+    assert row[headers.index("قیمت ارزانترین رقیب")] == "25000000"
+    assert row[headers.index("اختلاف قیمت با ارزانترین رقیب")] == "300٪ گران‌تر"
 
 
 def test_suggested_price_rounds_half_up_like_the_table(client: TestClient) -> None:
@@ -422,7 +338,7 @@ def test_suggested_price_rounds_half_up_like_the_table(client: TestClient) -> No
 
     rows = _rows(
         client.get(
-            "/api/v1/exports/products.csv",
+            "/api/v1/exports/products.xlsx",
             params={
                 "q": "FR-1",
                 "columns": "name,suggested_price",
@@ -433,10 +349,10 @@ def test_suggested_price_rounds_half_up_like_the_table(client: TestClient) -> No
     headers = rows[0]
     row = rows[1]
 
-    assert row[headers.index("قیمت پیشنهادی (تومان)")] == "۱۰۰۰۰۰۰۰۱", rows
+    assert row[headers.index("قیمت پیشنهادی (تومان)")] == "100000001", rows
 
 
-def test_products_csv_all_export_sorts_by_category(client: TestClient) -> None:
+def test_products_xlsx_sorts_by_category(client: TestClient) -> None:
     from sqlalchemy.orm import Session
 
     from app.core.database import get_engine
@@ -456,8 +372,8 @@ def test_products_csv_all_export_sorts_by_category(client: TestClient) -> None:
 
     rows = _rows(
         client.get(
-            "/api/v1/exports/products.csv",
-            params={"columns": "sku,category", "scope": "all", "sort": "category"},
+            "/api/v1/exports/products.xlsx",
+            params={"columns": "sku,category", "sort": "category"},
         )
     )
     headers = rows[0]
@@ -469,7 +385,7 @@ def test_products_csv_all_export_sorts_by_category(client: TestClient) -> None:
     ]
 
 
-def test_products_csv_best_market_uses_available_or_cheaper_price(client: TestClient) -> None:
+def test_products_xlsx_best_market_uses_available_or_cheaper_price(client: TestClient) -> None:
     from sqlalchemy.orm import Session
 
     from app.core.database import get_engine
@@ -494,7 +410,7 @@ def test_products_csv_best_market_uses_available_or_cheaper_price(client: TestCl
 
     def best_price() -> tuple[list[str], list[str]]:
         response = client.get(
-            "/api/v1/exports/products.csv",
+            "/api/v1/exports/products.xlsx",
             params={
                 "columns": "name,competitor_price,price_diff,suggested_price_change",
                 "market": "best",
@@ -508,18 +424,18 @@ def test_products_csv_best_market_uses_available_or_cheaper_price(client: TestCl
     headers, row = best_price()
     label = "قیمت ارزانترین رقیب"
     assert label in headers
-    assert row[headers.index(label)] == "۲۵۰۰۰۰۰۰"  # cheaper of the two listings
+    assert row[headers.index(label)] == "25000000"  # cheaper of the two listings
     # Derived columns name the picked store, not both competitors.
     assert "اختلاف قیمت با ارزانترین رقیب" in headers
     assert "تغییرات قیمت ارزانترین رقیب" in headers
-    assert row[headers.index("اختلاف قیمت با ارزانترین رقیب")] == "۳۰۰٪ گران‌تر"
+    assert row[headers.index("اختلاف قیمت با ارزانترین رقیب")] == "300٪ گران‌تر"
 
     assert client.delete(f"/api/v1/competitors/{digikala_id}").status_code == 204
     headers, row = best_price()
-    assert row[headers.index(label)] == "۲۶۰۰۰۰۰۰"  # the only remaining link
+    assert row[headers.index(label)] == "26000000"  # the only remaining link
 
 
-def test_products_csv_percent_precision_and_daily_change(client: TestClient) -> None:
+def test_products_xlsx_percent_precision_and_daily_change(client: TestClient) -> None:
     from sqlalchemy.orm import Session
 
     from app.core.database import get_engine
@@ -554,18 +470,17 @@ def test_products_csv_percent_precision_and_daily_change(client: TestClient) -> 
         )
         db.commit()
 
-    rows = _rows(client.get("/api/v1/exports/products.csv", params={"market": "digikala"}))
+    rows = _rows(client.get("/api/v1/exports/products.xlsx", params={"market": "digikala"}))
     headers = rows[0]
-    assert headers.index("قیمت پیشنهادی (تومان)") < headers.index("تغییرات قیمت رقبا")
-    # CSV mirrors the RTL table: اختلاف قیمت با رقبا comes before قیمت رقبا here.
-    assert headers.index("قیمت رقبا (دیجی‌کالا)") < headers.index("اختلاف قیمت با رقبا")
+    assert headers.index("تغییرات قیمت رقبا") < headers.index("قیمت پیشنهادی (تومان)")
+    assert headers.index("اختلاف قیمت با رقبا") < headers.index("قیمت رقبا (دیجی‌کالا)")
     row = rows[1]
     # 4.3% competitor gap is a whole number; the daily change keeps its decimal.
-    assert row[headers.index("اختلاف قیمت با رقبا")].startswith("۴٪")
-    assert row[headers.index("تغییرات قیمت رقبا")] == "۳.۸٪ کاهش"
+    assert row[headers.index("اختلاف قیمت با رقبا")].startswith("4٪")
+    assert row[headers.index("تغییرات قیمت رقبا")] == "3.8٪ کاهش"
 
 
-def test_products_csv_uses_pricing_mode_and_pinned_filter(
+def test_products_xlsx_uses_pricing_mode_and_pinned_filter(
     client: TestClient,
 ) -> None:
     from sqlalchemy.orm import Session
@@ -641,54 +556,54 @@ def test_products_csv_uses_pricing_mode_and_pinned_filter(
         db.commit()
 
     def row_for(sku: str) -> tuple[list[str], list[str]]:
-        rows = _rows(client.get("/api/v1/exports/products.csv", params={"q": sku}))
+        rows = _rows(client.get("/api/v1/exports/products.xlsx", params={"q": sku}))
         return rows[0], rows[1]
 
     headers, exact_row = row_for("MODE-EXACT")
     # exact_competitor: 0.5 × 200M + 0.5 × 100M = 150M.
-    assert exact_row[headers.index("قیمت پیشنهادی (تومان)")] == "۱۵۰۰۰۰۰۰۰"
+    assert exact_row[headers.index("قیمت پیشنهادی (تومان)")] == "150000000"
 
     headers, similar_row = row_for("MODE-SIMILAR")
     # similar_product: 100M × (1 + 0.5 × (−20%)) = 90M.
-    assert similar_row[headers.index("قیمت پیشنهادی (تومان)")] == "۹۰۰۰۰۰۰۰"
+    assert similar_row[headers.index("قیمت پیشنهادی (تومان)")] == "90000000"
 
     # Pinning a product never suppresses its competitor cells; the mode alone
     # selects the suggested-price formula.
     pinned = client.patch(f"/api/v1/products/{similar_id}/pin", json={"pinned": True})
     assert pinned.status_code == 200, pinned.text
     headers, similar_row = row_for("MODE-SIMILAR")
-    assert similar_row[headers.index("قیمت پیشنهادی (تومان)")] == "۹۰۰۰۰۰۰۰"
+    assert similar_row[headers.index("قیمت پیشنهادی (تومان)")] == "90000000"
 
     # Export filter accepts the same two modes and pinned flag as the list.
     pinned_only = _rows(
         client.get(
-            "/api/v1/exports/products.csv",
+            "/api/v1/exports/products.xlsx",
             params={"pinned": "true", "columns": "sku,category"},
         )
     )
     assert [row[pinned_only[0].index("کد")] for row in pinned_only[1:]] == ["MODE-SIMILAR"]
     similar_only = _rows(
         client.get(
-            "/api/v1/exports/products.csv",
+            "/api/v1/exports/products.xlsx",
             params={"pricing_mode": "similar_product", "columns": "sku,category"},
         )
     )
     assert [row[similar_only[0].index("کد")] for row in similar_only[1:]] == ["MODE-SIMILAR"]
     exact_only = _rows(
         client.get(
-            "/api/v1/exports/products.csv",
+            "/api/v1/exports/products.xlsx",
             params={"pricing_mode": "exact_competitor", "columns": "sku,category"},
         )
     )
     assert [row[exact_only[0].index("کد")] for row in exact_only[1:]] == ["MODE-EXACT"]
     assert (
         client.get(
-            "/api/v1/exports/products.csv", params={"pricing_mode": "no_competitor_price"}
+            "/api/v1/exports/products.xlsx", params={"pricing_mode": "no_competitor_price"}
         ).status_code
         == 422
     )
     assert (
-        client.get("/api/v1/exports/products.csv", params={"pricing_mode": "نامعتبر"}).status_code
+        client.get("/api/v1/exports/products.xlsx", params={"pricing_mode": "نامعتبر"}).status_code
         == 422
     )
 

@@ -1,6 +1,23 @@
 """Shared test helpers — login + catalog seed."""
 
+import io
+from typing import Any
+
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+
+
+def xlsx_rows(response: Any) -> list[list[str]]:
+    """Read every row of the response's workbook as strings, empty cells as ''."""
+    workbook = load_workbook(io.BytesIO(response.content), read_only=True)
+    sheet = workbook.active
+    assert sheet is not None
+    rows = [
+        ["" if value is None else str(value) for value in row]
+        for row in sheet.iter_rows(values_only=True)
+    ]
+    workbook.close()
+    return rows
 
 
 def login_as(client: TestClient, username: str, password: str) -> None:

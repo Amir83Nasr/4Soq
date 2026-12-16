@@ -22,7 +22,7 @@ ProductSort = Literal["newest", "cheapest", "most_expensive", "alphabetical", "c
 
 
 class ProductFilters(NamedTuple):
-    """Every product filter, shared by the paged list and the CSV export."""
+    """Every product filter, shared by the paged list and the Excel export."""
 
     query: str
     category_id: int | None
@@ -602,10 +602,10 @@ class ProductRepository:
         sort: ProductSort,
         batch_size: int = 500,
     ) -> Iterator[list[Product]]:
-        """Stream every matching product for CSV export (no show-all cap).
+        """Stream every matching product for Excel export (no show-all cap).
 
         The caller applies the export ceiling; batching keeps competitor-price
-        lookups and CSV buffers bounded for a large catalog.
+        lookups and workbook row buffers bounded for a large catalog.
         """
         stmt = (
             self._filtered(filters)[0]

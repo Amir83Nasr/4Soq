@@ -63,7 +63,7 @@ class ProductService:
         in_stock: bool | None,
         price_alert: bool = False,
     ) -> ProductFilters:
-        """Normalise query params once; the list and the CSV export share it."""
+        """Normalise query params once; the list and the Excel export share it."""
         if min_price is not None and max_price is not None and min_price > max_price:
             min_price, max_price = max_price, min_price
         return ProductFilters(

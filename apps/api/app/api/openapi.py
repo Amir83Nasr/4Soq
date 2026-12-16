@@ -56,7 +56,7 @@ TAGS_METADATA: list[dict[str, Any]] = [
     },
     {
         "name": "Exports",
-        "description": "CSV downloads for the catalog, competitor listings, and reports.",
+        "description": "Excel (.xlsx) downloads for the catalog, competitor listings, and reports.",
     },
     {
         "name": "Integrations",

@@ -206,7 +206,7 @@ Machine and display representations are separate.
 - **Parsina boundary — all money from Parsina is in RIAL (ریال), never toman.** Convert once with
   `÷ 10` at the ingestion edge (`app/services/sync.py` for catalog prices, `app/services/cardex.py`
   for invoice lines) and store/return toman everywhere after that; none of the app's own
-  calculations, API responses, CSV exports or UI ever see rial values. The dev mirror
+  calculations, API responses, Excel exports or UI ever see rial values. The dev mirror
   (`app/integrations/dev_db.py`) multiplies stored toman back up to rial so it goes through the
   same single conversion — do not divide twice. Parsina `discount`/`extra` are **percentages**,
   not money: copy them unchanged. Competitor prices are a separate domain: their payload carries
@@ -299,9 +299,9 @@ before touching header blur, grid placement, sidebar duration, or global transit
   `Cache-Control: private, max-age=60`.
 - Sync triggers return `202` immediately; counters and errors arrive through the matching
   `GET …/status` endpoint.
-- CSV exports are the deliberate exception to machine values: UTF-8 with BOM, comma-separated,
-  Persian digits/Jalali dates, capped at 50,000 rows (`409 export_too_large`). Any signed-in
-  account may download them.
+- Excel exports (`.xlsx`) are the deliberate exception to machine values: right-to-left
+  worksheets, Latin digits, real numeric cells, and Jalali dates, capped at 50,000 rows
+  (`409 export_too_large`). Any signed-in account may download them.
 - After any route or schema change regenerate the committed snapshot:
   `uv run --project apps/api python apps/api/scripts/export_openapi.py`. `make openapi-check`
   (part of `make check` and CI) must pass; never edit `apps/api/openapi.json` by hand.

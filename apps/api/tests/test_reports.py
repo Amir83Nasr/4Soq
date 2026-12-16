@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import csv
-import io
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -23,7 +21,7 @@ from app.repositories import ProductRepository
 from app.schemas import ReportInvoiceOut, ReportLineOut
 from app.services.cardex import TEHRAN_OFFSET, _jalali
 from app.services.reports import ReportAnalysisService, ReportService, aggregate_breakdown
-from tests.helpers import login, login_as, login_owner
+from tests.helpers import login, login_as, login_owner, xlsx_rows
 
 REPORT_SETTINGS = ParsinaSettings(
     parsina_base_url="http://parsina.test/Api/V1",
@@ -33,10 +31,6 @@ REPORT_SETTINGS = ParsinaSettings(
     parsina_year=1404,
     parsina_timeout_seconds=2,
 )
-
-
-def _csv_rows(text: str) -> list[list[str]]:
-    return list(csv.reader(io.StringIO(text.lstrip("\ufeff\u200f"))))
 
 
 def _envelope(data: Any) -> dict[str, Any]:
@@ -180,7 +174,7 @@ def _seed_products(session: Session) -> None:
 def test_reports_require_auth(client: TestClient) -> None:
     assert client.get("/api/v1/reports/sale").status_code == 401
     assert client.get("/api/v1/reports/purchase").status_code == 401
-    assert client.get("/api/v1/exports/reports/sale.csv").status_code == 401
+    assert client.get("/api/v1/exports/reports/sale.xlsx").status_code == 401
 
 
 def test_report_requires_custom_range(client: TestClient) -> None:
@@ -379,7 +373,7 @@ def test_report_unconfigured_is_a_valid_empty_page(client: TestClient, session: 
     assert report.invoices == []
 
 
-def test_report_demo_data_and_csv_export(
+def test_report_demo_data_and_xlsx_export(
     client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed_sale_types(session)
@@ -414,28 +408,30 @@ def test_report_demo_data_and_csv_export(
     assert {row["category"] for row in breakdown} <= {"فرش", "لوازم خانگی"}
     assert {row["model"] for row in breakdown} <= {"نقدی", "۶ ماهه"}
 
-    csv = client.get(
-        "/api/v1/exports/reports/sale.csv",
+    product_export = client.get(
+        "/api/v1/exports/reports/sale.xlsx",
         params={"period": "7_days", "view": "product"},
     )
-    assert csv.status_code == 200
-    assert csv.text.startswith("﻿")
-    product_rows = _csv_rows(csv.text)
-    assert product_rows[0] == ["سهم مبلغ", "مبلغ (تومان)", "تعداد فروخته‌شده", "کد کالا", "کالا"]
+    assert product_export.status_code == 200
+    assert product_export.headers["content-disposition"].startswith(
+        'attachment; filename="sales-report-'
+    )
+    product_rows = xlsx_rows(product_export)
+    assert product_rows[0] == ["کالا", "کد کالا", "تعداد فروخته‌شده", "مبلغ (تومان)", "سهم مبلغ"]
     assert all(len(row) == 5 for row in product_rows[1:])
 
-    invoice_csv = client.get(
-        "/api/v1/exports/reports/sale.csv",
+    invoice_export = client.get(
+        "/api/v1/exports/reports/sale.xlsx",
         params={"period": "7_days", "view": "invoice"},
     )
-    assert invoice_csv.status_code == 200
-    invoice_rows = _csv_rows(invoice_csv.text)
+    assert invoice_export.status_code == 200
+    invoice_rows = xlsx_rows(invoice_export)
     assert invoice_rows[0] == [
-        "طرف حساب",
-        "تاریخ",
-        "نوع فروش",
-        "مبلغ فاکتور (تومان)",
         "شماره فاکتور",
+        "مبلغ فاکتور (تومان)",
+        "نوع فروش",
+        "تاریخ",
+        "طرف حساب",
     ]
     assert len(invoice_rows) == 1 + len(body["invoices"])
     assert all(len(row) == 5 for row in invoice_rows[1:])
@@ -450,12 +446,13 @@ def test_report_demo_data_and_csv_export(
     assert all(line["name"] == "فرش" for invoice in body["invoices"] for line in invoice["lines"])
     assert body["totals"]["amount"] > 0
 
-    filtered_csv = client.get(
-        "/api/v1/exports/reports/sale.csv",
+    filtered_export = client.get(
+        "/api/v1/exports/reports/sale.xlsx",
         params={"period": "7_days", "top_group": "فرش", "view": "product"},
     )
-    assert filtered_csv.status_code == 200
-    assert "یخچال" not in filtered_csv.text
+    assert filtered_export.status_code == 200
+    filtered_rows = xlsx_rows(filtered_export)
+    assert all("یخچال" not in cell for row in filtered_rows for cell in row)
 
     purchase_body = client.get(
         "/api/v1/reports/purchase",
@@ -468,34 +465,37 @@ def test_report_demo_data_and_csv_export(
     ).json()["products"]
     assert purchase_products
 
-    purchase_invoice_csv = client.get(
-        "/api/v1/exports/reports/purchase.csv",
+    purchase_invoice_export = client.get(
+        "/api/v1/exports/reports/purchase.xlsx",
         params={"period": "7_days", "view": "invoice"},
     )
-    assert purchase_invoice_csv.status_code == 200
-    purchase_invoice_rows = _csv_rows(purchase_invoice_csv.text)
+    assert purchase_invoice_export.status_code == 200
+    assert purchase_invoice_export.headers["content-disposition"].startswith(
+        'attachment; filename="purchase-report-'
+    )
+    purchase_invoice_rows = xlsx_rows(purchase_invoice_export)
     assert purchase_invoice_rows[0] == [
-        "طرف حساب",
-        "تاریخ",
-        "نوع فروش",
-        "مبلغ فاکتور (تومان)",
         "شماره فاکتور",
+        "مبلغ فاکتور (تومان)",
+        "نوع فروش",
+        "تاریخ",
+        "طرف حساب",
     ]
     assert len(purchase_invoice_rows) == 1 + len(purchase_body["invoices"])
     assert all(len(row) == 5 for row in purchase_invoice_rows[1:])
 
-    purchase_product_csv = client.get(
-        "/api/v1/exports/reports/purchase.csv",
+    purchase_product_export = client.get(
+        "/api/v1/exports/reports/purchase.xlsx",
         params={"period": "7_days", "view": "product"},
     )
-    assert purchase_product_csv.status_code == 200
-    purchase_product_rows = _csv_rows(purchase_product_csv.text)
+    assert purchase_product_export.status_code == 200
+    purchase_product_rows = xlsx_rows(purchase_product_export)
     assert purchase_product_rows[0] == [
-        "سهم مبلغ",
-        "مبلغ (تومان)",
-        "تعداد خریداری‌شده",
-        "کد کالا",
         "کالا",
+        "کد کالا",
+        "تعداد خریداری‌شده",
+        "مبلغ (تومان)",
+        "سهم مبلغ",
     ]
     assert len(purchase_product_rows) == 1 + len(purchase_products)
     assert all(len(row) == 5 for row in purchase_product_rows[1:])
