@@ -53,7 +53,7 @@ export function ProductsMobileFilters(props: Props) {
 
   return (
     // Not sticky: the search row scrolls away with the content (per design).
-    <div className="-mx-4 border-b border-border/60 bg-background/85 px-4 pt-1 pb-2 backdrop-blur-md supports-[backdrop-filter]:bg-background/70 md:hidden">
+    <div className="-mx-4 border-b border-border/60 bg-background/85 px-4 pt-1 pb-2 backdrop-blur-md supports-backdrop-filter:bg-background/70 md:hidden">
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <SearchInput
@@ -83,7 +83,7 @@ export function ProductsMobileFilters(props: Props) {
                   <Badge
                     variant="default"
                     aria-hidden="true"
-                    className="absolute -start-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full p-0 text-[11px]"
+                    className="absolute -inset-s-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full p-0 text-[11px]"
                   >
                     <PersianNumber value={activeCount} />
                   </Badge>

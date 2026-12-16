@@ -189,7 +189,7 @@ function SyncCard({
             {running ? (
               <span
                 aria-hidden="true"
-                className="absolute -end-1 -top-1 flex size-3"
+                className="absolute -inset-e-1 -top-1 flex size-3"
               >
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-sky-400 opacity-75" />
                 <span className="relative inline-flex size-3 rounded-full bg-sky-500 ring-2 ring-background" />
@@ -248,7 +248,7 @@ function SyncCard({
                 aria-busy={busy}
                 aria-label={actionLabel}
                 variant="outline"
-                className="h-11 shrink-0 justify-center gap-2 rounded-2xl sm:h-9"
+                className="h-11 shrink-0 justify-center gap-2 rounded-2xl has-data-[icon=inline-start]:ps-2.5 max-md:has-data-[icon=inline-start]:ps-4 sm:h-9"
               >
                 <BusyRefreshIcon busy={busy} />
                 <span>به‌روزرسانی</span>

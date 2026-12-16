@@ -395,7 +395,7 @@ export function SuggestedPriceSettings() {
                     onClick={() => nudgeWeight(config.group, -WEIGHT_STEP)}
                     disabled={weight !== null && weight <= 0}
                     aria-label={`کاهش وزن ${config.group}`}
-                    className="absolute inset-y-0 start-1 my-auto text-muted-foreground hover:text-foreground"
+                    className="absolute inset-y-0 inset-s-1 my-auto text-muted-foreground hover:text-foreground"
                   >
                     <Minus aria-hidden="true" />
                   </Button>
@@ -406,7 +406,7 @@ export function SuggestedPriceSettings() {
                     onClick={() => nudgeWeight(config.group, WEIGHT_STEP)}
                     disabled={weight !== null && weight >= 1}
                     aria-label={`افزایش وزن ${config.group}`}
-                    className="absolute inset-y-0 end-1 my-auto text-muted-foreground hover:text-foreground"
+                    className="absolute inset-y-0 inset-e-1 my-auto text-muted-foreground hover:text-foreground"
                   >
                     <Plus aria-hidden="true" />
                   </Button>

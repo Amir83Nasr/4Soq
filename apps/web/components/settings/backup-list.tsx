@@ -509,7 +509,7 @@ export function BackupList() {
       ) : (
         <>
           <div className="hidden md:block">
-            <Table className="min-w-[60rem]">
+            <Table className="min-w-240">
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-96">اقدامات</TableHead>
