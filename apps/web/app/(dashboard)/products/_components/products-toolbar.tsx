@@ -191,51 +191,55 @@ export function ProductsToolbar(props: ToolbarProps) {
           </SelectGroup>
         </SelectContent>
       </Select>
-      <Button
-        type="button"
-        variant="outline"
-        size="icon-sm"
-        aria-pressed={pinned}
-        aria-label={
-          pinned ? "نمایش فقط پین\u200cشده‌ها" : "نمایش پین\u200cشده‌ها"
-        }
-        onClick={() => onPinnedChange(!pinned)}
-        className={cn(
-          pinned
-            ? "border-primary/50 bg-primary/10 text-primary hover:bg-primary/15"
-            : "text-muted-foreground"
-        )}
-      >
-        <Pin className="size-4" aria-hidden="true" />
-      </Button>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              type="button"
-              variant="outline"
-              size="icon-sm"
-              aria-pressed={priceAlert}
-              aria-label={
-                priceAlert
-                  ? "نمایش فقط کالاهای دارای اختلاف قیمت رقیب"
-                  : "نمایش کالاهای دارای اختلاف قیمت رقیب"
-              }
-              onClick={() => onPriceAlertChange(!priceAlert)}
-              className={cn(
-                priceAlert
-                  ? "border-sky-500/50 bg-sky-500/10 text-sky-600 hover:bg-sky-500/15 dark:text-sky-500"
-                  : "text-muted-foreground"
-              )}
-            >
-              <Scale className="size-4" aria-hidden="true" />
-            </Button>
+      <div className="grid w-full grid-cols-2 gap-2 sm:contents">
+        <Button
+          type="button"
+          variant="outline"
+          aria-pressed={pinned}
+          aria-label={
+            pinned ? "نمایش فقط پین\u200cشده‌ها" : "نمایش پین\u200cشده‌ها"
           }
-        />
-        <TooltipContent side="top">
-          فقط کالاهایی که اختلاف قیمت‌شان با رقیب به حد هشدار می‌رسد (پیش‌فرض ۱۰٪)
-        </TooltipContent>
-      </Tooltip>
+          onClick={() => onPinnedChange(!pinned)}
+          className={cn(
+            "h-11 w-full justify-center gap-1.5 rounded-2xl px-3 sm:size-8 sm:px-0",
+            pinned
+              ? "border-primary/50 bg-primary/10 text-primary hover:bg-primary/15"
+              : "text-muted-foreground"
+          )}
+        >
+          <Pin className="size-4 shrink-0" aria-hidden="true" />
+          <span className="truncate sm:sr-only">پین‌شده‌ها</span>
+        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="outline"
+                aria-pressed={priceAlert}
+                aria-label={
+                  priceAlert
+                    ? "نمایش فقط کالاهای دارای اختلاف قیمت رقیب"
+                    : "نمایش کالاهای دارای اختلاف قیمت رقیب"
+                }
+                onClick={() => onPriceAlertChange(!priceAlert)}
+                className={cn(
+                  "h-11 w-full justify-center gap-1.5 rounded-2xl px-3 sm:size-8 sm:px-0",
+                  priceAlert
+                    ? "border-sky-500/50 bg-sky-500/10 text-sky-600 hover:bg-sky-500/15 dark:text-sky-500"
+                    : "text-muted-foreground"
+                )}
+              >
+                <Scale className="size-4 shrink-0" aria-hidden="true" />
+                <span className="truncate sm:sr-only">اختلاف قیمت رقیب</span>
+              </Button>
+            }
+          />
+          <TooltipContent side="top">
+            فقط کالاهایی که اختلاف قیمت‌شان با رقیب به حد هشدار می‌رسد (پیش‌فرض ۱۰٪)
+          </TooltipContent>
+        </Tooltip>
+      </div>
       <div className="relative w-full sm:w-40">
         <Input
           value={minPrice === "" ? "" : formatPersianNumber(minPrice)}
@@ -267,7 +271,7 @@ export function ProductsToolbar(props: ToolbarProps) {
           variant="destructive"
           size="sm"
           onClick={onClear}
-          className="max-md:h-11 max-md:w-full"
+          className="max-md:hidden"
         >
           پاک‌سازی فیلترها
         </Button>

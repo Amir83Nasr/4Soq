@@ -70,6 +70,7 @@ import {
 } from "@/components/data/data-table-toolbar"
 import { ReportAIAnalysis } from "./report-ai-analysis"
 import { ReportBreakdownChart } from "./report-breakdown-chart"
+import { ReportsMobileFilters } from "./reports-mobile-filters"
 const SEARCH_DEBOUNCE_MS = 400
 
 function isoDayToJalali(iso: string): JalaliParts {
@@ -367,6 +368,79 @@ export function ReportDetail({
     period !== "30_days" ||
     saleTypeId !== null ||
     topGroup !== null
+  const activeFilterCount =
+    (query.trim() !== "" ? 1 : 0) +
+    (period !== "30_days" ? 1 : 0) +
+    (saleTypeId !== null ? 1 : 0) +
+    (topGroup !== null ? 1 : 0)
+
+  const filterControls = (
+    <>
+      <PeriodRangePicker
+        periods={periods}
+        period={period}
+        onPeriodChange={setPeriod}
+        customRange={customRange}
+        onCustomRangeChange={setCustomRange}
+        fallbackFrom={report?.from_date ?? null}
+        fallbackTo={report?.to_date ?? null}
+        defaultPeriod="30_days"
+        ariaLabel={`بازه زمانی گزارش ${noun}`}
+        triggerClassName="w-full sm:w-44"
+      />
+
+      <Select
+        value={topGroup ?? "all"}
+        onValueChange={(value) => setTopGroup(isTopGroup(value) ? value : null)}
+      >
+        <SelectTrigger className="w-full sm:w-44" aria-label="فیلتر دسته‌بندی">
+          <SelectValue>
+            {(value: string | null) =>
+              value === null || value === "all" ? "همه دسته‌بندی‌ها" : value
+            }
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent align="start">
+          <SelectItem value="all">همه دسته‌بندی‌ها</SelectItem>
+          {TOP_GROUPS.map((group) => (
+            <SelectItem key={group} value={group}>
+              {group}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      {kind === "sale" && report?.sale_types?.length ? (
+        <Select
+          value={saleTypeId === null ? "all" : String(saleTypeId)}
+          onValueChange={(value) =>
+            setSaleTypeId(value === "all" ? null : Number(value))
+          }
+        >
+          <SelectTrigger className="w-full sm:w-44" aria-label="نوع فروش">
+            <SelectValue>
+              {(value: string | null) => {
+                const selected = report.sale_types.find(
+                  (item) => String(item.id) === value
+                )
+                return value === null || value === "all" || !selected
+                  ? "همه انواع فروش"
+                  : toPersianDigits(selected.title)
+              }}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent align="start">
+            <SelectItem value="all">همه انواع فروش</SelectItem>
+            {report.sale_types.map((item) => (
+              <SelectItem key={item.id} value={String(item.id)}>
+                {toPersianDigits(item.title)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ) : null}
+    </>
+  )
 
   return (
     <>
@@ -379,6 +453,9 @@ export function ReportDetail({
               canManage={canManage}
               kind={kind}
               filters={filters}
+              dateRange={
+                report ? { from: report.from_date, to: report.to_date } : null
+              }
             />
             <Button
               type="button"
@@ -398,99 +475,50 @@ export function ReportDetail({
         }
       />
 
-      <DataTableToolbar>
-        <SearchInput
-          value={query}
-          onChange={setQuery}
-          placeholder="جست‌وجوی فاکتور، طرف حساب یا کالا"
-          aria-label={`جست‌وجو در گزارش ${noun}`}
-          className="max-md:h-11"
-        />
-
-        <PeriodRangePicker
-          periods={periods}
-          period={period}
-          onPeriodChange={setPeriod}
-          customRange={customRange}
-          onCustomRangeChange={setCustomRange}
-          fallbackFrom={report?.from_date ?? null}
-          fallbackTo={report?.to_date ?? null}
-          defaultPeriod="30_days"
-          ariaLabel={`بازه زمانی گزارش ${noun}`}
-          triggerClassName="w-full sm:w-44"
-        />
-
-        <Select
-          value={topGroup ?? "all"}
-          onValueChange={(value) =>
-            setTopGroup(isTopGroup(value) ? value : null)
-          }
+      <div className="md:hidden">
+        <ReportsMobileFilters
+          noun={noun}
+          q={query}
+          onQ={setQuery}
+          hasFilters={hasFilters}
+          activeCount={activeFilterCount}
+          onClear={clearFilters}
         >
-          <SelectTrigger className="w-full sm:w-44" aria-label="فیلتر دسته‌بندی">
-            <SelectValue>
-              {(value: string | null) =>
-                value === null || value === "all" ? "همه دسته‌بندی‌ها" : value
-              }
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent align="start">
-            <SelectItem value="all">همه دسته‌بندی‌ها</SelectItem>
-            {TOP_GROUPS.map((group) => (
-              <SelectItem key={group} value={group}>
-                {group}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          {filterControls}
+        </ReportsMobileFilters>
+      </div>
 
-        {kind === "sale" && report?.sale_types?.length ? (
-          <Select
-            value={saleTypeId === null ? "all" : String(saleTypeId)}
-            onValueChange={(value) =>
-              setSaleTypeId(value === "all" ? null : Number(value))
-            }
-          >
-            <SelectTrigger className="w-full sm:w-44" aria-label="نوع فروش">
-              <SelectValue>
-                {(value: string | null) => {
-                  const selected = report.sale_types.find(
-                    (item) => String(item.id) === value
-                  )
-                  return value === null || value === "all" || !selected
-                    ? "همه انواع فروش"
-                    : toPersianDigits(selected.title)
-                }}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent align="start">
-              <SelectItem value="all">همه انواع فروش</SelectItem>
-              {report.sale_types.map((item) => (
-                <SelectItem key={item.id} value={String(item.id)}>
-                  {toPersianDigits(item.title)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        ) : null}
+      <div className="hidden md:block">
+        <DataTableToolbar>
+          <SearchInput
+            value={query}
+            onChange={setQuery}
+            placeholder="جست‌وجوی فاکتور، طرف حساب یا کالا"
+            aria-label={`جست‌وجو در گزارش ${noun}`}
+            className="max-md:h-11"
+          />
 
-        {refreshing ? (
-          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Spinner active className="size-3.5" />
-            در حال به‌روزرسانی…
-          </span>
-        ) : null}
+          {filterControls}
 
-        {hasFilters ? (
-          <Button
-            variant="destructive"
-            size="sm"
-            onClick={clearFilters}
-            className="max-md:h-11 max-md:w-full"
-          >
-            پاک‌سازی فیلترها
-          </Button>
-        ) : null}
-      </DataTableToolbar>
+          {refreshing ? (
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Spinner active className="size-3.5" />
+              در حال به‌روزرسانی…
+            </span>
+          ) : null}
+
+          {hasFilters ? (
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={clearFilters}
+              className="max-md:h-11 max-md:w-full"
+            >
+              پاک‌سازی فیلترها
+            </Button>
+          ) : null}
+        </DataTableToolbar>
+      </div>
 
       {error && report === null ? (
         <ErrorState

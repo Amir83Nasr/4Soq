@@ -6,15 +6,15 @@ import { ClipboardList, Pencil } from "lucide-react"
 
 import { Badge } from "@workspace/ui/primitives/badge"
 import { Button } from "@workspace/ui/primitives/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@workspace/ui/primitives/dialog"
 import { Input } from "@workspace/ui/primitives/input"
+import {
+  ResponsiveDialog,
+  ResponsiveDialogContent,
+  ResponsiveDialogDescription,
+  ResponsiveDialogFooter,
+  ResponsiveDialogHeader,
+  ResponsiveDialogTitle,
+} from "@workspace/ui/primitives/responsive-dialog"
 import {
   Select,
   SelectContent,
@@ -163,77 +163,148 @@ export function SalesPlansView({ canManage }: { canManage: boolean }) {
 
   return (
     <>
-      <Table aria-rowcount={plans.length + 1}>
-        <TableHeader>
-          <TableRow>
-            <TableHead>نام طرح</TableHead>
-            <TableHead>پیش‌پرداخت</TableHead>
-            <TableHead>تعداد اقساط</TableHead>
-            <TableHead>وضعیت</TableHead>
-            {canManage ? <TableHead className="w-24">عملیات</TableHead> : null}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {plans.map((plan, index) => (
-            <TableRow
-              key={plan.id}
-              tabIndex={0}
-              aria-rowindex={index + 2}
-              aria-label={`مشاهده گزارش فروش ${plan.title}`}
-              className="cursor-pointer"
-              onClick={() =>
+      <ul className="flex flex-col gap-2.5 md:hidden">
+        {plans.map((plan) => (
+          <li
+            key={plan.id}
+            tabIndex={0}
+            aria-label={`مشاهده گزارش فروش ${plan.title}`}
+            className="flex cursor-pointer flex-col gap-3 rounded-2xl border border-border bg-card p-3 transition-colors hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:p-4"
+            onClick={() =>
+              router.push(`/reports/sales?sale_type_id=${plan.id}`)
+            }
+            onKeyDown={(event) => {
+              // A focused edit button handles its own Enter/Space.
+              if (event.target !== event.currentTarget) return
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault()
                 router.push(`/reports/sales?sale_type_id=${plan.id}`)
               }
-              onKeyDown={(event) => {
-                // A focused edit button handles its own Enter/Space.
-                if (event.target !== event.currentTarget) return
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault()
-                  router.push(`/reports/sales?sale_type_id=${plan.id}`)
-                }
-              }}
-            >
-              <TableCell className="font-medium">
+            }}
+          >
+            <div className="flex items-start gap-2">
+              <span className="min-w-0 flex-1 pt-1 text-sm font-semibold">
                 {toPersianDigits(plan.title)}
-              </TableCell>
-              <TableCell>{percentLabel(plan.prepayment_percent)}</TableCell>
-              <TableCell>{countLabel(plan.installment_count)}</TableCell>
-              <TableCell>
-                <Badge variant={plan.is_active ? "success" : "secondary"}>
-                  {plan.is_active ? "فعال" : "غیرفعال"}
-                </Badge>
-              </TableCell>
+              </span>
+              <Badge
+                variant={plan.is_active ? "success" : "secondary"}
+                className="mt-1 shrink-0"
+              >
+                {plan.is_active ? "فعال" : "غیرفعال"}
+              </Badge>
               {canManage ? (
-                <TableCell>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      openEditor(plan)
-                    }}
-                  >
-                    <Pencil className="size-3.5" aria-hidden="true" />
-                    ویرایش
-                  </Button>
-                </TableCell>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="-me-1 -mt-1 shrink-0"
+                  aria-label={`ویرایش طرح ${plan.title}`}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    openEditor(plan)
+                  }}
+                >
+                  <Pencil className="size-3.5" aria-hidden="true" />
+                </Button>
+              ) : null}
+            </div>
+            <dl className="grid grid-cols-2 gap-2">
+              <div className="flex flex-col gap-0.5 rounded-xl bg-muted/40 px-3 py-2">
+                <dt className="text-[11px] text-muted-foreground">پیش‌پرداخت</dt>
+                <dd className="text-sm font-medium">
+                  {percentLabel(plan.prepayment_percent)}
+                </dd>
+              </div>
+              <div className="flex flex-col gap-0.5 rounded-xl bg-muted/40 px-3 py-2">
+                <dt className="text-[11px] text-muted-foreground">
+                  تعداد اقساط
+                </dt>
+                <dd className="text-sm font-medium">
+                  {countLabel(plan.installment_count)}
+                </dd>
+              </div>
+            </dl>
+          </li>
+        ))}
+      </ul>
+
+      <div className="hidden md:block">
+        <Table aria-rowcount={plans.length + 1}>
+          <TableHeader>
+            <TableRow>
+              <TableHead>نام طرح</TableHead>
+              <TableHead>پیش‌پرداخت</TableHead>
+              <TableHead>تعداد اقساط</TableHead>
+              <TableHead>وضعیت</TableHead>
+              {canManage ? (
+                <TableHead className="w-24">عملیات</TableHead>
               ) : null}
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {plans.map((plan, index) => (
+              <TableRow
+                key={plan.id}
+                tabIndex={0}
+                aria-rowindex={index + 2}
+                aria-label={`مشاهده گزارش فروش ${plan.title}`}
+                className="cursor-pointer"
+                onClick={() =>
+                  router.push(`/reports/sales?sale_type_id=${plan.id}`)
+                }
+                onKeyDown={(event) => {
+                  // A focused edit button handles its own Enter/Space.
+                  if (event.target !== event.currentTarget) return
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault()
+                    router.push(`/reports/sales?sale_type_id=${plan.id}`)
+                  }
+                }}
+              >
+                <TableCell className="font-medium">
+                  {toPersianDigits(plan.title)}
+                </TableCell>
+                <TableCell>{percentLabel(plan.prepayment_percent)}</TableCell>
+                <TableCell>{countLabel(plan.installment_count)}</TableCell>
+                <TableCell>
+                  <Badge variant={plan.is_active ? "success" : "secondary"}>
+                    {plan.is_active ? "فعال" : "غیرفعال"}
+                  </Badge>
+                </TableCell>
+                {canManage ? (
+                  <TableCell>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        openEditor(plan)
+                      }}
+                    >
+                      <Pencil className="size-3.5" aria-hidden="true" />
+                      ویرایش
+                    </Button>
+                  </TableCell>
+                ) : null}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
 
-      <Dialog open={editing !== null} onOpenChange={handleOpenChange}>
-        <DialogContent>
+      <ResponsiveDialog open={editing !== null} onOpenChange={handleOpenChange}>
+        <ResponsiveDialogContent
+          aria-label="ویرایش طرح فروش"
+          className="no-scrollbar max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-2xl pb-[calc(1rem+env(safe-area-inset-bottom))] md:max-h-[90dvh] md:rounded-2xl md:pb-6"
+        >
           <form onSubmit={save} className="grid gap-4">
-            <DialogHeader>
-              <DialogTitle>
+            <ResponsiveDialogHeader>
+              <ResponsiveDialogTitle>
                 ویرایش طرح «{editing ? toPersianDigits(editing.title) : ""}»
-              </DialogTitle>
-              <DialogDescription>
+              </ResponsiveDialogTitle>
+              <ResponsiveDialogDescription>
                 شرایط اقساط این طرح هنگام ثبت فروش استفاده می‌شود.
-              </DialogDescription>
-            </DialogHeader>
+              </ResponsiveDialogDescription>
+            </ResponsiveDialogHeader>
 
             <label className="grid gap-1.5 text-sm">
               <span className="font-medium">درصد پیش‌پرداخت</span>
@@ -299,22 +370,28 @@ export function SalesPlansView({ canManage }: { canManage: boolean }) {
               />
             </label>
 
-            <DialogFooter>
+            <ResponsiveDialogFooter>
               <Button
                 type="button"
                 variant="outline"
                 disabled={saving}
+                className="h-11 w-full md:h-9 md:w-auto"
                 onClick={() => setEditing(null)}
               >
                 انصراف
               </Button>
-              <Button type="submit" disabled={saving} aria-busy={saving}>
+              <Button
+                type="submit"
+                disabled={saving}
+                aria-busy={saving}
+                className="h-11 w-full md:h-9 md:w-auto"
+              >
                 ذخیره
               </Button>
-            </DialogFooter>
+            </ResponsiveDialogFooter>
           </form>
-        </DialogContent>
-      </Dialog>
+        </ResponsiveDialogContent>
+      </ResponsiveDialog>
     </>
   )
 }
