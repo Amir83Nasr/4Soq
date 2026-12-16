@@ -49,6 +49,10 @@ interface SyncPollerOptions<T extends SyncStatusLike> {
   onFinished?: (status: T, failed: boolean) => void
   /** Message shown when a run makes no progress for too long. */
   stuckMessage?: string
+  /** Status the caller already has, shown until the first poll settles. */
+  initialStatus?: T | null
+  /** Poll immediately on mount instead of waiting for the idle interval. */
+  pollImmediately?: boolean
 }
 
 /**
@@ -66,8 +70,10 @@ export function useSyncPoller<T extends SyncStatusLike>({
   progressOf,
   onFinished,
   stuckMessage = "همگام‌سازی بیش از حد طول کشیده است؛ بعداً وضعیت را بررسی کنید.",
+  initialStatus = null,
+  pollImmediately = false,
 }: SyncPollerOptions<T>) {
-  const [status, setStatus] = useState<T | null>(null)
+  const [status, setStatus] = useState<T | null>(initialStatus)
   const [triggering, setTriggering] = useState(false)
   // True after the first status round-trip settles, so a failed first fetch
   // re-enables the button instead of locking it in a loading state.
@@ -94,7 +100,11 @@ export function useSyncPoller<T extends SyncStatusLike>({
   const progressOfRef = useRef(progressOf)
   const stuckMessageRef = useRef(stuckMessage)
   // Last run reported to the user, so each attempt is toasted once.
-  const reportedAttempt = useRef<string | null | undefined>(undefined)
+  const reportedAttempt = useRef<string | null | undefined>(
+    initialStatus
+      ? (initialStatus.last_attempt_at ?? initialStatus.last_success_at)
+      : undefined
+  )
   onSyncedRef.current = onSynced
   onUnauthorizedRef.current = onUnauthorized
   onStatusRef.current = onStatus
@@ -115,7 +125,7 @@ export function useSyncPoller<T extends SyncStatusLike>({
     let cancelled = false
     // A manual press restarts this effect; run the first tick immediately so
     // completion is noticed without waiting for the idle interval.
-    let delay = pollBump > 0 ? 0 : IDLE_POLL_MS
+    let delay = pollBump > 0 || pollImmediately ? 0 : IDLE_POLL_MS
 
     const schedule = () => {
       if (!cancelled) timerRef.current = setTimeout(tick, delay)
@@ -209,7 +219,7 @@ export function useSyncPoller<T extends SyncStatusLike>({
       if (timerRef.current) clearTimeout(timerRef.current)
       abortRef.current?.abort()
     }
-  }, [pollBump, fetchStatus])
+  }, [pollBump, fetchStatus, pollImmediately])
 
   const trigger = useCallback(async () => {
     // Synchronous guard runs before any await, so double clicks are inert.

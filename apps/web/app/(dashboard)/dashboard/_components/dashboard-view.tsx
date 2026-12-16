@@ -170,7 +170,12 @@ export function DashboardView() {
             <p className="text-xs text-muted-foreground">
               آمار موجودی، همگام‌سازی و ترکیب بخش‌ها
             </p>
-            <SyncStatusCards parsina={parsina} competitor={competitor} />
+            <SyncStatusCards
+              parsina={parsina}
+              competitor={competitor}
+              canManage={canManage}
+              onSynced={() => setReloadKey((v) => v + 1)}
+            />
             <DashboardKpis overview={overview} threshold={threshold} />
             {breakdown && breakdown.some((s) => s.items > 0) ? (
               <CatalogBreakdown sections={breakdown} />
