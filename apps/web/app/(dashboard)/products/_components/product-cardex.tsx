@@ -5,9 +5,9 @@ import { Badge } from "@workspace/ui/primitives/badge"
 import { Button } from "@workspace/ui/primitives/button"
 import { Skeleton } from "@workspace/ui/primitives/skeleton"
 import { Spinner } from "@workspace/ui/primitives/spinner"
-import { PersianDate } from "@workspace/ui/persian/persian-date"
 import { PersianNumber } from "@workspace/ui/persian/persian-number"
 import { Price } from "@workspace/ui/persian/price"
+import { formatJalaliParts, toJalaliPartsUtc } from "@workspace/ui/lib/jalali"
 import { cn } from "@workspace/ui/lib/utils"
 import {
   ApiRequestError,
@@ -26,6 +26,10 @@ import {
   type CardexDirection,
 } from "./product-cardex-chart"
 type CardexView = "bar" | "line" | "table"
+
+function isoDayToJalali(iso: string) {
+  return toJalaliPartsUtc(new Date(`${iso.slice(0, 10)}T00:00:00Z`))
+}
 
 const DIRECTION_OPTIONS: { value: CardexDirection; label: string }[] = [
   { value: "all", label: "همه" },
@@ -378,11 +382,11 @@ export function ProductCardexPanel({ productId }: { productId: number }) {
                       className="border-t border-border/60"
                     >
                       <td className="px-3 py-2 whitespace-nowrap">
-                        {entry.invoice_date ? (
-                          <PersianDate value={entry.invoice_date} />
-                        ) : (
-                          "—"
-                        )}
+                        {entry.invoice_date
+                          ? formatJalaliParts(
+                              isoDayToJalali(entry.invoice_date)
+                            )
+                          : "—"}
                       </td>
                       <td className="px-3 py-2">
                         <span className="flex flex-wrap items-center gap-1">
