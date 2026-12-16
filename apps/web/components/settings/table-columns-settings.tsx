@@ -1,6 +1,8 @@
 "use client"
 
 import { useEffect, useState } from "react"
+
+import { SettingsLoadError } from "./settings-load-error"
 import { Eye, EyeOff, RotateCcw } from "lucide-react"
 
 import { BusyLabel } from "@workspace/ui/primitives/busy-label"
@@ -29,10 +31,13 @@ export function TableColumnsSettings() {
   const [value, setValue] = useState<ProductTableColumn[]>([])
   const [baseline, setBaseline] = useState<ProductTableColumn[]>([])
   const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [reloadToken, setReloadToken] = useState(0)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
     let cancelled = false
+    setLoadError(null)
     api
       .settings()
       .then((data) => {
@@ -44,18 +49,12 @@ export function TableColumnsSettings() {
       })
       .catch((err: unknown) => {
         if (cancelled) return
-        // Keep the card usable with the defaults if the settings call fails;
-        // the error is reported via toast and the next save retries the write.
-        const fallback = [...DEFAULT_PRODUCT_TABLE_COLUMNS]
-        setValue(fallback)
-        setBaseline(fallback)
-        toast.error(err instanceof Error ? err.message : "خطایی رخ داد.")
-        setLoaded(true)
+        setLoadError(err instanceof Error ? err.message : "خطایی رخ داد.")
       })
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [reloadToken])
 
   const dirty = !sameColumns(value, baseline)
   const visible = new Set(value)
@@ -88,6 +87,18 @@ export function TableColumnsSettings() {
     } finally {
       setBusy(false)
     }
+  }
+
+  if (loadError) {
+    return (
+      <SettingsLoadError
+        message={loadError}
+        onRetry={() => {
+          setLoadError(null)
+          setReloadToken((token) => token + 1)
+        }}
+      />
+    )
   }
 
   if (!loaded) {

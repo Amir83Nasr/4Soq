@@ -71,7 +71,7 @@ const INITIAL_VIEW: ProductsView = {
   minPrice: "",
   maxPrice: "",
   page: 1,
-  pageSize: 0,
+  pageSize: 100,
   pinned: false,
   market: "best",
   priceAlert: false,
@@ -402,9 +402,9 @@ export function resetProductsView(): void {
   const settings = state.settings
   const next: ProductsView = {
     ...INITIAL_VIEW,
-    pageSize: PAGE_SIZES.has(settings?.default_page_size ?? 0)
-      ? (settings?.default_page_size ?? 0)
-      : 0,
+    pageSize: PAGE_SIZES.has(settings?.default_page_size ?? 100)
+      ? (settings?.default_page_size ?? 100)
+      : 100,
   }
   const previousKey = currentKey()
   const nextKey = keyFor(next)

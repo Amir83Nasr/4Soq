@@ -99,6 +99,12 @@ class Product(Base):
             postgresql_using="gin",
             postgresql_ops={"main_group_name": "gin_trgm_ops"},
         ),
+        Index(
+            "ix_products_sub_group_trgm",
+            "sub_group_name",
+            postgresql_using="gin",
+            postgresql_ops={"sub_group_name": "gin_trgm_ops"},
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

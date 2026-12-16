@@ -18,7 +18,13 @@ from typing import TYPE_CHECKING, Any, cast
 
 from app.core.config import ParsinaSettings, get_parsina_settings, get_settings
 from app.core.top_groups import TopGroup, top_group_of
-from app.integrations.parsina import ParsinaClient, ParsinaError, field, integer
+from app.integrations.parsina import (
+    ParsinaError,
+    field,
+    integer,
+    invoice_details_many,
+    parsina_client,
+)
 from app.integrations.report_demo import demo_report_invoices
 from app.repositories import ProductRepository, SaleTypeRepository
 from app.schemas import (
@@ -203,15 +209,19 @@ class ReportService:
             sale_type_id=sale_type_id if kind == "sale" else None,
         )
 
+        category_lookup: tuple[dict[int, str], dict[str, str]] | None = None
         if top_group is not None:
-            invoices = self._filter_top_group(invoices, top_group)
+            category_lookup = self._category_lookup()
+            invoices = self._filter_top_group(invoices, top_group, lookup=category_lookup)
 
         needle = q.strip()
         filtered = [invoice for invoice in invoices if self._matches(invoice, needle)]
         products = aggregate_products(filtered)
         breakdown: list[ReportBreakdownOut] = []
         if any(invoice.lines for invoice in filtered):
-            external_categories, sku_categories = self._category_lookup()
+            if category_lookup is None:
+                category_lookup = self._category_lookup()
+            external_categories, sku_categories = category_lookup
             breakdown = aggregate_breakdown(
                 filtered,
                 external_categories=external_categories,
@@ -280,7 +290,7 @@ class ReportService:
         if not settings.is_configured:
             return False, None, None
         try:
-            with ParsinaClient(settings, transport=self._transport) as client:
+            with parsina_client(settings, transport=self._transport) as client:
                 headers = client.invoices(
                     kind=kind,
                     from_date=jalali_date(from_date),
@@ -327,7 +337,7 @@ class ReportService:
             return False, [], False
 
         headers: list[dict[str, Any]] = []
-        with ParsinaClient(settings, transport=self._transport) as client:
+        with parsina_client(settings, transport=self._transport) as client:
             try:
                 headers = client.invoices(
                     kind=kind,
@@ -345,32 +355,18 @@ class ReportService:
                     if integer(field(header, "SaleTypeId")) == sale_type_id
                 ]
             scanned = active[:MAX_DETAIL_INVOICES]
+            invoice_ids = [integer(field(header, "id")) for header in scanned]
+            details_list = invoice_details_many(client, kind=kind, invoice_ids=invoice_ids)
             invoices = [
                 self._invoice(
                     header,
-                    self._details_for(client, kind=kind, header=header),
+                    details or [],
                     kind=kind,
                     titles=titles,
                 )
-                for header in scanned
+                for header, details in zip(scanned, details_list, strict=True)
             ]
         return True, invoices, len(active) > len(scanned)
-
-    def _details_for(
-        self,
-        client: ParsinaClient,
-        *,
-        kind: str,
-        header: dict[str, Any],
-    ) -> list[dict[str, Any]]:
-        invoice_id = integer(field(header, "id"))
-        if invoice_id is None:
-            return []
-        try:
-            return client.invoice_details(kind=kind, invoice_id=invoice_id)
-        except ParsinaError:
-            log.warning("report %s invoice %s details unavailable", kind, invoice_id)
-            return []
 
     def _invoice(
         self,
@@ -435,10 +431,14 @@ class ReportService:
         return external, sku
 
     def _filter_top_group(
-        self, invoices: list[ReportInvoiceOut], top_group: TopGroup
+        self,
+        invoices: list[ReportInvoiceOut],
+        top_group: TopGroup,
+        *,
+        lookup: tuple[dict[int, str], dict[str, str]] | None = None,
     ) -> list[ReportInvoiceOut]:
         """Keep only lines whose catalog section matches; drop empty invoices."""
-        external_sections, sku_sections = self._category_lookup()
+        external_sections, sku_sections = lookup if lookup is not None else self._category_lookup()
 
         filtered: list[ReportInvoiceOut] = []
         for invoice in invoices:

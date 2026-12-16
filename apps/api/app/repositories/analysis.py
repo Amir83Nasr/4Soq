@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.models.analysis import AnalysisHistory, AnalysisReport, ProductAnalysisReport
 
@@ -100,6 +100,7 @@ class AnalysisHistoryRepository:
         return list(
             self._session.execute(
                 select(AnalysisHistory)
+                .options(defer(AnalysisHistory.content))
                 .where(AnalysisHistory.scope == scope)
                 .order_by(
                     AnalysisHistory.created_at.desc(),

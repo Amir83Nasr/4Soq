@@ -49,6 +49,7 @@ export function DeleteUserDialog({
           <ResponsiveDialogClose
             render={
               <Button
+                autoFocus
                 variant="outline"
                 disabled={pending}
                 className="h-11 w-full md:h-9 md:w-auto"
@@ -63,7 +64,6 @@ export function DeleteUserDialog({
             onClick={() => void onConfirm()}
             disabled={pending}
             aria-busy={pending}
-            autoFocus
           >
             <BusyLabel
               busy={pending}

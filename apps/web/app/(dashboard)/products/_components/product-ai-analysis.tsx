@@ -41,6 +41,8 @@ export function ProductAIAnalysis({
   const task = useAITask(taskKey)
   const [saved, setSaved] = useState<ProductAnalysisReport | null>(null)
   const [loadingSaved, setLoadingSaved] = useState(true)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
   const busy = task?.status === "running"
   const phase = task?.phase ?? "reading"
@@ -74,6 +76,7 @@ export function ProductAIAnalysis({
 
   function start() {
     if (!canManage || busy || loadingSaved) return
+    setConfirmDelete(false)
     startAITask(
       taskKey,
       {
@@ -90,21 +93,26 @@ export function ProductAIAnalysis({
   }
 
   async function remove() {
-    if (busy) return
+    if (busy || deleting) return
+    setDeleting(true)
     try {
       await api.deleteProductAnalysisReport(productId)
       clearAITask(taskKey)
       setSaved(null)
+      setConfirmDelete(false)
       toast.success("گزارش حذف شد.")
     } catch (err) {
       // A report that never reached the database is only in local state.
       if (err instanceof ApiRequestError && err.status === 404) {
         clearAITask(taskKey)
         setSaved(null)
+        setConfirmDelete(false)
         toast.success("گزارش حذف شد.")
         return
       }
       toast.error(err instanceof Error ? err.message : DELETE_ERROR)
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -257,15 +265,40 @@ export function ProductAIAnalysis({
                   نمی‌گیرد.
                 </p>
                 {canManage && (saved !== null || done !== null) ? (
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    onClick={() => void remove()}
-                    className="h-8 gap-1.5 text-xs"
-                  >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
-                    حذف گزارش
-                  </Button>
+                  confirmDelete ? (
+                    <span className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        onClick={() => void remove()}
+                        disabled={deleting}
+                        aria-busy={deleting}
+                        className="h-8 gap-1.5 text-xs"
+                      >
+                        <Trash2 className="size-3.5" aria-hidden="true" />
+                        {deleting ? "در حال حذف…" : "تأیید حذف"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setConfirmDelete(false)}
+                        disabled={deleting}
+                        className="h-8 text-xs"
+                      >
+                        انصراف
+                      </Button>
+                    </span>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      onClick={() => setConfirmDelete(true)}
+                      className="h-8 gap-1.5 text-xs"
+                    >
+                      <Trash2 className="size-3.5" aria-hidden="true" />
+                      حذف گزارش
+                    </Button>
+                  )
                 ) : null}
               </div>
             ) : null}

@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -22,6 +22,7 @@ from app.integrations.parsina import (
     ParsinaClient,
     ParsinaNetworkError,
     ParsinaResponseError,
+    invoice_details_many,
     parse_commodity,
     unit_titles_from_rows,
 )
@@ -151,6 +152,40 @@ def test_client_sends_bearer_and_parses_envelope() -> None:
     assert rows[0]["goodId"] == 1
     assert fake.auth_calls == 1
     assert fake.requests[-1].headers["Authorization"] == "Bearer token-1"
+
+
+def test_client_cache_avoids_repeated_get_requests() -> None:
+    fake = FakeParsina(_goods(), sale_types=[{"id": 1, "code": 1, "title": "نقدی"}])
+    with ParsinaClient(
+        SETTINGS,
+        transport=httpx.MockTransport(fake),
+        cache_ttl_seconds=60,
+    ) as client:
+        assert client.sale_types()[0].title == "نقدی"
+        requests_before = len(fake.requests)
+        assert client.sale_types()[0].title == "نقدی"
+        assert len(fake.requests) == requests_before
+
+
+def test_invoice_details_many_preserves_order_and_skips_failures() -> None:
+    class Stub:
+        def invoice_details(self, *, kind: str, invoice_id: int) -> list[dict[str, Any]]:
+            if invoice_id == 2:
+                raise ParsinaNetworkError("down")
+            return [{"id": invoice_id, "kind": kind}]
+
+    rows = invoice_details_many(
+        cast("ParsinaClient", Stub()),
+        kind="sale",
+        invoice_ids=[1, None, 2, 3],
+        max_workers=2,
+    )
+    assert rows == [
+        [{"id": 1, "kind": "sale"}],
+        None,
+        None,
+        [{"id": 3, "kind": "sale"}],
+    ]
 
 
 def test_client_parses_sale_types() -> None:

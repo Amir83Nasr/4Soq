@@ -73,8 +73,8 @@ export function ProductsMobileFilters(props: Props) {
                 size="icon"
                 aria-label={
                   activeCount > 0
-                    ? `باز کردن فیلترها، ${activeCount} فیلتر فعال`
-                    : "باز کردن فیلترها"
+                    ? `باز کردن فیلتر‌ها، ${activeCount} فیلتر فعال`
+                    : "باز کردن فیلتر‌ها"
                 }
                 className="relative size-11 shrink-0 rounded-2xl"
               >
@@ -91,11 +91,11 @@ export function ProductsMobileFilters(props: Props) {
               </Button>
             }
           />
-          <DrawerContent aria-label="فیلترهای محصولات" className="max-h-[92dvh]">
+          <DrawerContent aria-label="فیلتر‌های محصولات" className="max-h-[92dvh]">
             <DrawerHeader className="text-start">
-              <DrawerTitle>فیلترها و مرتب‌سازی</DrawerTitle>
+              <DrawerTitle>فیلتر‌ها و مرتب‌سازی</DrawerTitle>
               <DrawerDescription>
-                فیلترها را انتخاب کنید؛ نتیجه خودکار به‌روز می‌شود.
+                فیلتر‌ها را انتخاب کنید؛ نتیجه خودکار به‌روز می‌شود.
               </DrawerDescription>
             </DrawerHeader>
             <div className="min-h-0 overflow-y-auto px-1 pb-1">

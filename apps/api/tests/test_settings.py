@@ -29,7 +29,7 @@ def test_settings_default_update_and_partial_keep(client: TestClient) -> None:
     login(client)
     assert client.get("/api/v1/settings").json() == {
         "low_stock_threshold": 5,
-        "default_page_size": 0,
+        "default_page_size": 100,
         "sync_interval_minutes": 1440,
         "competitor_sync_interval_minutes": 1440,
         "competitor_price_alert_percent": 10,

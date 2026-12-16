@@ -52,7 +52,7 @@ export function BackupUnavailableNotice({
 
   return (
     <section
-      aria-label="قابلیت پشتیبان گیری در دسترس نیست"
+      aria-label="قابلیت پشتیبان‌گیری در دسترس نیست"
       className={cn(
         "rounded-2xl border border-amber-500/40 bg-amber-500/5 p-4 ring-1 ring-amber-500/10 sm:p-5",
         className
@@ -67,7 +67,7 @@ export function BackupUnavailableNotice({
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-base font-semibold text-foreground">
-                پشتیبان گیری در حال حاضر در دسترس نیست
+                پشتیبان‌گیری در حال حاضر در دسترس نیست
               </h3>
               <Badge variant="warning" className="gap-1">
                 <AlertTriangle className="size-3" aria-hidden="true" />

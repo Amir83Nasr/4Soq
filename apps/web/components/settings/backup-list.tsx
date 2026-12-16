@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Download, Play, RotateCcw, Trash2, Upload } from "lucide-react"
 
+import { ErrorState } from "@workspace/ui/feedback/state"
 import { Badge } from "@workspace/ui/primitives/badge"
 import { BusyLabel } from "@workspace/ui/primitives/busy-label"
 import { Button } from "@workspace/ui/primitives/button"
@@ -228,6 +229,8 @@ function BackupErrors({ view }: { view: BackupView }) {
 export function BackupList() {
   const [backups, setBackups] = useState<BackupRecord[]>([])
   const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loadToken, setLoadToken] = useState(0)
   const [busy, setBusy] = useState<"backup" | "upload" | null>(null)
   const [downloading, setDownloading] = useState<number | null>(null)
   const [deleting, setDeleting] = useState<number | null>(null)
@@ -297,6 +300,7 @@ export function BackupList() {
 
   useEffect(() => {
     let cancelled = false
+    setLoadError(null)
     api
       .backups()
       .then((rows) => {
@@ -315,15 +319,18 @@ export function BackupList() {
         }
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          fail(err)
-          setLoaded(true)
+        if (cancelled) return
+        if (err instanceof ApiRequestError && err.status === 401) {
+          leaveToLogin()
+          return
         }
+        setLoadError(err instanceof Error ? err.message : "خطایی رخ داد.")
+        setLoaded(true)
       })
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [loadToken])
 
   // Worker progress is asynchronous, so poll only while something is running.
   const inFlight = isWorkInFlight(backups)
@@ -452,6 +459,26 @@ export function BackupList() {
       <div
         className="h-24 animate-pulse rounded-2xl bg-muted"
         aria-label="در حال بارگذاری"
+      />
+    )
+  }
+
+  if (loadError && backups.length === 0) {
+    return (
+      <ErrorState
+        title="خطا در دریافت نسخه‌های پشتیبان"
+        hint={loadError}
+        action={
+          <Button
+            onClick={() => {
+              setLoaded(false)
+              setLoadError(null)
+              setLoadToken((token) => token + 1)
+            }}
+          >
+            تلاش مجدد
+          </Button>
+        }
       />
     )
   }

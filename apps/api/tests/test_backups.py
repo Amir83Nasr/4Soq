@@ -266,6 +266,20 @@ def test_upload_rejects_invalid_archives(client: TestClient, tools: FakePgTools)
     assert response.json()["error"]["code"] == "validation_error"
 
 
+def test_upload_rejects_archives_without_the_products_table(
+    client: TestClient, tools: FakePgTools, archive_dir: Path
+) -> None:
+    without_products = [line for line in TOC if "public products " not in line]
+    tools.verify = lambda _archive: without_products  # type: ignore[method-assign]
+    login_owner(client)
+    response = client.post(
+        "/api/v1/backups/upload",
+        files={"file": ("snapshot.dump", ARCHIVE_BYTES, "application/octet-stream")},
+    )
+    assert response.status_code == 422
+    assert list(archive_dir.glob("*.dump")) == []
+
+
 def test_upload_rejects_archives_over_the_cap(
     client: TestClient, tools: FakePgTools, monkeypatch: pytest.MonkeyPatch
 ) -> None:

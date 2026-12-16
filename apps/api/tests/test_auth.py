@@ -168,6 +168,57 @@ def test_login_rate_limited_by_ip_across_usernames(client: TestClient) -> None:
     assert limited.json()["error"]["code"] == "rate_limited"
 
 
+def test_login_rejects_oversized_body_before_parsing(client: TestClient) -> None:
+    response = client.post(
+        "/api/v1/auth/login",
+        content=b"x" * 20_000,
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "payload_too_large"
+
+
+def test_memory_rate_limiter_prunes_and_bounds_buckets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core import rate_limit
+
+    rate_limit.reset_rate_limits()
+    monkeypatch.setattr(rate_limit, "MAX_BUCKETS", 3)
+    clock = [1000.0]
+    monkeypatch.setattr(rate_limit.time, "monotonic", lambda: clock[0])
+    limiter = rate_limit.MemoryRateLimiter()
+
+    for index in range(3):
+        assert limiter.is_limited(f"ip:{index}") is False
+    # At the cap with no stale buckets, new keys fail closed.
+    assert limiter.is_limited("ip:new") is True
+
+    # Advancing past the window prunes stale buckets and frees space.
+    clock[0] += rate_limit.RATE_WINDOW_S + 1
+    assert limiter.is_limited("ip:new") is False
+    rate_limit.reset_rate_limits()
+
+
+def test_redis_rate_limiter_falls_back_to_memory_when_unavailable() -> None:
+    from app.core import rate_limit
+
+    rate_limit.reset_rate_limits()
+
+    class BrokenRedis:
+        def incr(self, _key: str) -> int:
+            raise ConnectionError("redis down")
+
+    limiter = object.__new__(rate_limit.RedisRateLimiter)
+    limiter._client = BrokenRedis()  # type: ignore[attr-defined]
+    limiter._fallback = rate_limit.MemoryRateLimiter()  # type: ignore[attr-defined]
+
+    for _ in range(rate_limit.RATE_LIMIT):
+        assert limiter.is_limited("ip:203.0.113.5") is False
+    assert limiter.is_limited("ip:203.0.113.5") is True
+    rate_limit.reset_rate_limits()
+
+
 def _production_mode_env(**overrides: str) -> dict[str, str]:
     """Production app behavior (Staging identity) with sqlite for hermetic tests."""
     env = {
@@ -252,10 +303,16 @@ def test_login_cookie_samesite_none_always_secure(
 ) -> None:
     with _auth_client(
         monkeypatch,
-        **_production_mode_env(SESSION_COOKIE_SECURE="false", SESSION_SAMESITE="none"),
+        **_production_mode_env(
+            SESSION_COOKIE_SECURE="false",
+            SESSION_SAMESITE="none",
+            CORS_ORIGINS="https://panel.example.test",
+        ),
     ) as client:
         response = client.post(
-            "/api/v1/auth/login", json={"username": "admin", "password": "secret123"}
+            "/api/v1/auth/login",
+            json={"username": "admin", "password": "secret123"},
+            headers={"origin": "https://panel.example.test"},
         )
         assert response.status_code == 200
         cookie = _cookie_header(response).lower()
@@ -309,8 +366,10 @@ def test_cross_site_state_changes_are_blocked_when_samesite_is_none(
         )
         assert allowed.status_code == 401
 
-        # Non-browser clients send no Origin; the guard does not block them.
-        assert client.post("/api/v1/auth/logout").status_code == 204
+        # A missing Origin is rejected as well: every unsafe request needs one.
+        missing = client.post("/api/v1/auth/logout")
+        assert missing.status_code == 403
+        assert missing.json()["error"]["code"] == "forbidden"
 
 
 def test_cross_site_guard_is_off_for_samesite_lax(

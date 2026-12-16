@@ -1,5 +1,6 @@
 "use client"
 
+import dynamic from "next/dynamic"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { ChevronDown, Download } from "lucide-react"
 import { EmptyState, ErrorState } from "@workspace/ui/feedback/state"
@@ -69,7 +70,10 @@ import {
   SearchInput,
 } from "@/components/data/data-table-toolbar"
 import { ReportAIAnalysis } from "./report-ai-analysis"
-import { ReportBreakdownChart } from "./report-breakdown-chart"
+const ReportBreakdownChart = dynamic(
+  () => import("./report-breakdown-chart").then((m) => m.ReportBreakdownChart),
+  { ssr: false }
+)
 import { ReportsMobileFilters } from "./reports-mobile-filters"
 const SEARCH_DEBOUNCE_MS = 400
 
@@ -305,15 +309,17 @@ export function ReportDetail({
   useEffect(() => {
     if (period === "custom" && customRange === null) return
     let cancelled = false
+    const controller = new AbortController()
     setLoading(true)
     setError(null)
     api
-      .report(kind, filters)
+      .report(kind, filters, controller.signal)
       .then((data) => {
         if (!cancelled) setReport(data)
       })
       .catch((err: unknown) => {
         if (cancelled) return
+        if (err instanceof DOMException && err.name === "AbortError") return
         if (err instanceof ApiRequestError && err.status === 401) {
           goLogin()
           return
@@ -325,6 +331,7 @@ export function ReportDetail({
       })
     return () => {
       cancelled = true
+      controller.abort()
     }
   }, [kind, filters, period, customRange, reloadKey, goLogin])
 
@@ -489,6 +496,15 @@ export function ReportDetail({
         >
           {filterControls}
         </ReportsMobileFilters>
+        {refreshing ? (
+          <p
+            role="status"
+            className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground"
+          >
+            <Spinner active className="size-3.5" />
+            در حال به‌روزرسانی…
+          </p>
+        ) : null}
       </div>
 
       <div className="hidden md:block">
@@ -512,12 +528,12 @@ export function ReportDetail({
 
           {hasFilters ? (
             <Button
-              variant="destructive"
+              variant="outline"
               size="sm"
               onClick={clearFilters}
               className="max-md:h-11 max-md:w-full"
             >
-              پاک‌سازی فیلترها
+              پاک‌سازی فیلتر‌ها
             </Button>
           ) : null}
         </DataTableToolbar>
@@ -554,7 +570,7 @@ export function ReportDetail({
             <KpiCard
               label="تنوع کالا"
               value={<PersianNumber value={totals?.product_count ?? 0} />}
-              hint="تعداد کالاهای متمایز"
+              hint="تعداد کالا‌های متمایز"
             />
             <KpiCard
               label="تعداد فاکتور"
@@ -564,12 +580,20 @@ export function ReportDetail({
           </div>
 
           {error ? (
-            <p
+            <div
               role="alert"
-              className="rounded-2xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
             >
-              {error}
-            </p>
+              <span>{error}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setReloadKey((key) => key + 1)}
+                className="h-9 sm:h-8"
+              >
+                تلاش مجدد
+              </Button>
+            </div>
           ) : null}
 
           {report.configured === false ? (
@@ -579,7 +603,7 @@ export function ReportDetail({
           ) : report.partial ? (
             <p className="rounded-2xl border border-border/70 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
               {topGroup === null
-                ? "جزئیات اقلام بخشی از فاکتورها خوانده نشده است؛ جمع مبلغ بر اساس سرجمع فاکتورها و جدول کالاها بر اساس اقلام خوانده‌شده است."
+                ? "جزئیات اقلام بخشی از فاکتورها خوانده نشده است؛ جمع مبلغ بر اساس سرجمع فاکتورها و جدول کالا‌ها بر اساس اقلام خوانده‌شده است."
                 : "جزئیات اقلام بخشی از فاکتورها خوانده نشده است؛ گزارش دسته‌بندی فقط بر اساس اقلام خوانده‌شده است."}
             </p>
           ) : null}
@@ -590,8 +614,7 @@ export function ReportDetail({
             value={displayedView}
             onValueChange={(value) => {
               const next = value as ReportView
-              if (next === view) setReloadKey((key) => key + 1)
-              else setView(next)
+              if (next !== view) setView(next)
             }}
           >
             <TabsList aria-label="نحوه نمایش گزارش">
@@ -602,7 +625,7 @@ export function ReportDetail({
               {report.invoices.length === 0 ? (
                 <EmptyState
                   title={`${noun}ی در این بازه ثبت نشده است`}
-                  hint="بازه زمانی یا فیلترها را تغییر دهید."
+                  hint="بازه زمانی یا فیلتر‌ها را تغییر دهید."
                 />
               ) : (
                 <InvoiceTable report={report} />
@@ -612,7 +635,7 @@ export function ReportDetail({
               {report.products.length === 0 ? (
                 <EmptyState
                   title="کالایی در این بازه ثبت نشده است"
-                  hint="بازه زمانی یا فیلترها را تغییر دهید."
+                  hint="بازه زمانی یا فیلتر‌ها را تغییر دهید."
                 />
               ) : (
                 <ProductTable report={report} />

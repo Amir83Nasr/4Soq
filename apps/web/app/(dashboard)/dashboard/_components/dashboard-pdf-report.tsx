@@ -9,6 +9,7 @@ import {
 import { DATE_SEP, formatPersianNumber } from "@workspace/ui/lib/number"
 import { PersianNumber } from "@workspace/ui/persian/persian-number"
 import { Price } from "@workspace/ui/persian/price"
+import { TomanGlyph } from "@workspace/ui/persian/toman-glyph"
 
 import type {
   ActivityCategory,
@@ -123,20 +124,20 @@ function fullJalali(iso: string): string {
 
 interface ChartUnit {
   scale: number
-  label: string
+  prefix: string
 }
 
 function chartUnit(maxValue: number): ChartUnit {
   if (maxValue >= 1_000_000_000) {
-    return { scale: 1_000_000_000, label: "میلیارد تومان" }
+    return { scale: 1_000_000_000, prefix: "میلیارد " }
   }
   if (maxValue >= 1_000_000) {
-    return { scale: 1_000_000, label: "میلیون تومان" }
+    return { scale: 1_000_000, prefix: "میلیون " }
   }
   if (maxValue >= 1_000) {
-    return { scale: 1_000, label: "هزار تومان" }
+    return { scale: 1_000, prefix: "هزار " }
   }
-  return { scale: 1, label: "تومان" }
+  return { scale: 1, prefix: "" }
 }
 
 /** Axis tick in the chart's unit, at most one decimal for small values. */
@@ -190,7 +191,10 @@ function TrendChart({ series }: { series: ActivityPoint[] }) {
           <span className="legend-swatch purchase" />
           خرید
         </span>
-        <span className="legend-unit">واحد: {unit.label}</span>
+        <span className="legend-unit">
+          واحد: {unit.prefix}
+          <TomanGlyph />
+        </span>
       </div>
       <svg
         className="chart-svg"
@@ -517,7 +521,7 @@ export function DashboardPdfReport({
           <h2 className="section-title">وضعیت کالا</h2>
           <div className="kpis four">
             <div className="kpi">
-              <p className="kpi-label">کل کالاها</p>
+              <p className="kpi-label">کل کالا‌ها</p>
               <p className="kpi-value">
                 <PersianNumber value={overview.total} />
               </p>

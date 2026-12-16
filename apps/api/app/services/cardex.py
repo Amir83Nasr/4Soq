@@ -28,6 +28,8 @@ from app.integrations.parsina import (
     ParsinaError,
     field,
     integer,
+    invoice_details_many,
+    parsina_client,
 )
 from app.models import Product
 from app.repositories import ProductRepository
@@ -245,7 +247,7 @@ class ProductCardexService:
                 demo_used = demo_used or bool(demos)
                 entries.extend(demos)
         elif settings.is_configured:
-            with ParsinaClient(settings, transport=self._transport) as client:
+            with parsina_client(settings, transport=self._transport) as client:
                 for kind in ("sale", "purchase"):
                     entries.extend(
                         self._entries(
@@ -339,14 +341,10 @@ class ProductCardexService:
             log.warning("cardex %s invoice list unavailable", kind)
             return entries
 
-        for invoice in invoices:
-            invoice_id = integer(field(invoice, "id"))
-            if invoice_id is None:
-                continue
-            try:
-                details = client.invoice_details(kind=kind, invoice_id=invoice_id)
-            except ParsinaError:
-                log.warning("cardex %s invoice %s details unavailable", kind, invoice_id)
+        invoice_ids = [integer(field(invoice, "id")) for invoice in invoices]
+        details_list = invoice_details_many(client, kind=kind, invoice_ids=invoice_ids)
+        for invoice, invoice_id, details in zip(invoices, invoice_ids, details_list, strict=True):
+            if invoice_id is None or details is None:
                 continue
             entries.extend(self._build_entries(product, invoice, details, kind=kind))
         return entries

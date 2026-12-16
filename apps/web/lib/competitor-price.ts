@@ -15,7 +15,7 @@ export type CompetitorMarket = CompetitorStore | "best"
 export type CompetitorMarketOption = "best" | "digikala" | "technolife"
 
 export const STORE_MARKET_LABELS: Record<CompetitorMarket, string> = {
-  best: "ارزانترین رقیب",
+  best: "ارزان‌ترین رقیب",
   digikala: "دیجی‌کالا",
   technolife: "تکنولایف",
   sofa: "سوفا",

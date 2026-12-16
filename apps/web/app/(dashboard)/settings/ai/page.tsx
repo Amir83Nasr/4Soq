@@ -5,13 +5,13 @@ import { Sparkles } from "lucide-react"
 import { AISettingsForm } from "@/components/settings/ai-settings-form"
 import { SettingsSection } from "@/components/settings/settings-section"
 import { getSessionAdmin } from "@/lib/auth"
-import { isAdmin } from "@/lib/session"
+import { isOwner } from "@/lib/session"
 
 export const metadata: Metadata = { title: "چهارسوق | تنظیمات — هوش مصنوعی" }
 
 export default async function AISettingsPage() {
   const user = await getSessionAdmin()
-  if (!user || !isAdmin(user.role)) redirect("/settings")
+  if (!user || !isOwner(user.role)) redirect("/settings")
 
   return (
     <SettingsSection

@@ -1,6 +1,6 @@
 "use client"
 
-import { memo } from "react"
+import { memo, useCallback, useMemo } from "react"
 import { ChevronLeft } from "lucide-react"
 
 import { Price } from "@workspace/ui/persian/price"
@@ -196,14 +196,15 @@ export const ProductsCards = memo(function ProductsCards({
 }) {
   // "Show all" can return the whole catalog; render only the viewport slice.
   // Spacing lives on each <li> so measured heights include the gap.
-  const entries = buildCardEntries(items)
+  const entries = useMemo(() => buildCardEntries(items), [items])
+  const keyAt = useCallback((i: number) => entries[i]?.key ?? i, [entries])
   const options = {
     estimatedRowHeight: CARD_EST_HEIGHT,
     initialRows: CARD_INITIAL_ROWS,
   }
   const { bodyRef, observeRow, win } = useWindowedRows<HTMLUListElement>(
     entries.length,
-    (i) => entries[i]?.key ?? i,
+    keyAt,
     options
   )
   const count = entries.length
@@ -270,12 +271,12 @@ export function ProductsMobileEmpty({ hasFilters }: { hasFilters: boolean }) {
   return (
     <EmptyState
       title={
-        hasFilters ? "محصولی با این فیلترها یافت نشد" : "محصولی ثبت نشده است"
+        hasFilters ? "محصولی با این فیلتر‌ها یافت نشد" : "محصولی ثبت نشده است"
       }
       hint={
         hasFilters
-          ? "فیلترها را تغییر دهید یا پاک کنید."
-          : "اولین محصول را از طریق API اضافه کنید."
+          ? "فیلتر‌ها را تغییر دهید یا پاک کنید."
+          : "پس از همگام‌سازی کالا‌ها، محصولات اینجا نمایش داده می‌شوند."
       }
       icon={<PackageSearch className="size-10 text-muted-foreground" />}
     />

@@ -1,11 +1,14 @@
 "use client"
 
+import dynamic from "next/dynamic"
 import Link from "next/link"
 import { useEffect, useState } from "react"
 import { ShoppingCart, Truck, Wallet } from "lucide-react"
 
+import { Button } from "@workspace/ui/primitives/button"
 import { Card, CardContent } from "@workspace/ui/primitives/card"
 import { Skeleton } from "@workspace/ui/primitives/skeleton"
+import { Spinner } from "@workspace/ui/primitives/spinner"
 import { formatJalaliParts, toJalaliPartsUtc } from "@workspace/ui/lib/jalali"
 import { Price } from "@workspace/ui/persian/price"
 
@@ -27,9 +30,17 @@ import {
 } from "@/components/reports/period-range-picker"
 import { DashboardAIAnalysis } from "./dashboard-ai-analysis"
 import { DashboardAlerts } from "./dashboard-alerts"
-import { DashboardCategoryChart } from "./dashboard-category-chart"
 import { DashboardPdfExport } from "./dashboard-pdf-export"
-import { DashboardTrendChart } from "./dashboard-trend-chart"
+
+const DashboardCategoryChart = dynamic(
+  () =>
+    import("./dashboard-category-chart").then((m) => m.DashboardCategoryChart),
+  { ssr: false }
+)
+const DashboardTrendChart = dynamic(
+  () => import("./dashboard-trend-chart").then((m) => m.DashboardTrendChart),
+  { ssr: false }
+)
 
 const DEFAULT_PERIOD: CardexPeriodKey = "7_days"
 
@@ -88,21 +99,24 @@ export function DashboardActivitySection({
   const [activity, setActivity] = useState<DashboardActivity | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     // The manual window is applied only after both ends are confirmed; until
     // then the previous activity stays visible behind the picker.
     if (period === "custom" && customRange === null) return
     let cancelled = false
+    const controller = new AbortController()
     setLoading(true)
     setError(null)
     api
-      .dashboardActivity(period, customRange ?? undefined)
+      .dashboardActivity(period, customRange ?? undefined, controller.signal)
       .then((data) => {
         if (!cancelled) setActivity(data)
       })
       .catch((err: unknown) => {
         if (cancelled) return
+        if (err instanceof DOMException && err.name === "AbortError") return
         if (err instanceof ApiRequestError && err.status === 401) {
           leaveToLogin()
           return
@@ -116,8 +130,9 @@ export function DashboardActivitySection({
       })
     return () => {
       cancelled = true
+      controller.abort()
     }
-  }, [period, customRange])
+  }, [period, customRange, reloadKey])
 
   const periods = activity?.periods?.length
     ? activity.periods
@@ -134,6 +149,7 @@ export function DashboardActivitySection({
       ? `از ${formatJalaliParts(isoDayToJalali(analysisFrom))} تا ${formatJalaliParts(isoDayToJalali(analysisTo))}`
       : periodLabel
   const showActivity = activity !== null
+  const refreshing = loading && showActivity
   const analysisFilters: DashboardAnalysisFilters = {
     period,
     from_date: period === "custom" ? customRange?.from : undefined,
@@ -142,7 +158,7 @@ export function DashboardActivitySection({
   const analysisReady = period !== "custom" || customRange !== null
 
   return (
-    <section className="flex flex-col gap-4">
+    <section className="flex flex-col gap-4" aria-busy={refreshing}>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <p className="text-xs text-muted-foreground">
           جمع عملکرد در بازه انتخابی و ترکیب فروش بخش‌ها
@@ -178,6 +194,16 @@ export function DashboardActivitySection({
         </div>
       </div>
 
+      {refreshing ? (
+        <p
+          role="status"
+          className="flex items-center gap-1.5 text-xs text-muted-foreground"
+        >
+          <Spinner active className="size-3.5" />
+          در حال به‌روزرسانی…
+        </p>
+      ) : null}
+
       <div className="grid gap-2.5 sm:grid-cols-3">
         <KpiCard
           icon={<ShoppingCart className="size-4" aria-hidden="true" />}
@@ -203,12 +229,20 @@ export function DashboardActivitySection({
       </div>
 
       {error ? (
-        <p
+        <div
           role="alert"
-          className="rounded-2xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
         >
-          {error}
-        </p>
+          <span>{error}</span>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setReloadKey((key) => key + 1)}
+            className="h-9 sm:h-8"
+          >
+            تلاش مجدد
+          </Button>
+        </div>
       ) : null}
 
       {showActivity && activity.configured === false ? (

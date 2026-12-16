@@ -3,11 +3,19 @@
 // NOTE: metadata lives in ./layout.tsx (client page cannot export it).
 
 import { useRouter, useSearchParams } from "next/navigation"
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react"
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 
 import { ErrorState } from "@workspace/ui/feedback/state"
 import { PageHeader } from "@workspace/ui/layout/page-header"
 import { Button } from "@workspace/ui/primitives/button"
+import { Spinner } from "@workspace/ui/primitives/spinner"
 
 import {
   api,
@@ -58,7 +66,8 @@ function ProductsPageContent() {
   const stockParam = searchParams.get("stock")
   const priceAlertParam = searchParams.get("price_alert")
   const { canManage } = useSession()
-  const { view, page, error, settings, syncBaseline } = useProductsStore()
+  const { view, page, error, settings, syncBaseline, status } =
+    useProductsStore()
 
   // Inputs are local so the caret never jumps; the store receives their
   // committed value after the debounce and keeps it across navigations.
@@ -70,6 +79,20 @@ function ProductsPageContent() {
     () => getProductsSnapshot().view.maxPrice
   )
   const [selected, setSelected] = useState<ProductOut | null>(null)
+
+  const viewKey = `${view.q}|${view.topGroup}|${view.sort}|${view.stock}|${view.minPrice}|${view.maxPrice}|${view.page}|${view.pageSize}|${view.pinned}|${view.market}|${view.priceAlert}`
+  const previousViewKey = useRef<string | null>(null)
+  useEffect(() => {
+    if (
+      previousViewKey.current !== null &&
+      previousViewKey.current !== viewKey
+    ) {
+      document
+        .querySelector('[data-slot="dashboard-scroll"]')
+        ?.scrollTo({ top: 0 })
+    }
+    previousViewKey.current = viewKey
+  }, [viewKey])
 
   const goLogin = useCallback(() => leaveToLogin(), [])
 
@@ -233,7 +256,7 @@ function ProductsPageContent() {
     <>
       <PageHeader
         title="محصولات"
-        subtitle="مدیریت کالاهای فروشگاه"
+        subtitle="مدیریت کالا‌های فروشگاه"
         actions={
           <>
             {/* Responsive visibility is CSS-only, so the server HTML already
@@ -291,6 +314,16 @@ function ProductsPageContent() {
       <div className="hidden md:block">
         <ProductsToolbar {...filterProps} />
       </div>
+
+      {status === "refreshing" ? (
+        <p
+          role="status"
+          className="flex items-center gap-1.5 text-xs text-muted-foreground"
+        >
+          <Spinner active className="size-3.5" />
+          در حال به‌روزرسانی…
+        </p>
+      ) : null}
 
       {refreshFailed ? (
         <div

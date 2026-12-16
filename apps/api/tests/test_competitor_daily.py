@@ -116,6 +116,16 @@ def test_daily_change_compares_with_previous_day(
     assert checked.status_code == 200, checked.text
 
     with Session(get_engine()) as session:
+        # An extra same-day row must be skipped when finding the previous day.
+        session.add(
+            CompetitorPriceObservation(
+                listing_id=listing_id,
+                price=Decimal("90000000"),
+                currency="IRT",
+                in_stock=True,
+                observed_at=datetime.now(UTC) - timedelta(hours=1),
+            )
+        )
         session.add(
             CompetitorPriceObservation(
                 listing_id=listing_id,

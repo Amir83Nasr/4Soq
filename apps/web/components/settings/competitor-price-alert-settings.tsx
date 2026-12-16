@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react"
 
+import { SettingsLoadError } from "./settings-load-error"
+
 import { BusyLabel } from "@workspace/ui/primitives/busy-label"
 import { Button } from "@workspace/ui/primitives/button"
 import { Input } from "@workspace/ui/primitives/input"
@@ -17,10 +19,13 @@ import { api } from "@/lib/api"
 export function CompetitorPriceAlertSettings() {
   const [value, setValue] = useState("")
   const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [reloadToken, setReloadToken] = useState(0)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
     let cancelled = false
+    setLoadError(null)
     api
       .settings()
       .then((data) => {
@@ -31,14 +36,13 @@ export function CompetitorPriceAlertSettings() {
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          toast.error(err instanceof Error ? err.message : "خطایی رخ داد.")
-          setLoaded(true)
+          setLoadError(err instanceof Error ? err.message : "خطایی رخ داد.")
         }
       })
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [reloadToken])
 
   async function save() {
     const raw = value.trim()
@@ -63,6 +67,18 @@ export function CompetitorPriceAlertSettings() {
     } finally {
       setBusy(false)
     }
+  }
+
+  if (loadError) {
+    return (
+      <SettingsLoadError
+        message={loadError}
+        onRetry={() => {
+          setLoadError(null)
+          setReloadToken((token) => token + 1)
+        }}
+      />
+    )
   }
 
   if (!loaded) {
@@ -102,7 +118,7 @@ export function CompetitorPriceAlertSettings() {
         </Button>
       </div>
       <p className="text-xs leading-6 text-muted-foreground">
-        کالاهایی که در حالت «قیمت رقیب» هستند و قیمتشان با قیمت رقیب بیش از این
+        کالا‌هایی که در حالت «قیمت رقیب» هستند و قیمتشان با قیمت رقیب بیش از این
         درصد اختلاف دارد (کمتر یا بیشتر) در داشبورد هشدار داده می‌شوند.
       </p>
     </div>

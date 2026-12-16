@@ -113,7 +113,7 @@
           "AI"
         ],
         "summary": "Update AI settings",
-        "description": "Partial update of the AI connection and per-analysis system prompts. Omitted fields keep their value; an empty `api_key` keeps the stored key and empty prompt fields restore the built-in defaults. Management accounts only.",
+        "description": "Partial update of the AI connection and per-analysis system prompts. Omitted fields keep their value; an empty `api_key` keeps the stored key unless the base URL changes (which clears it), and empty prompt fields restore the built-in defaults. Owner only.",
         "operationId": "update_ai_settings",
         "requestBody": {
           "content": {
@@ -180,7 +180,7 @@
           "AI"
         ],
         "summary": "Test the AI connection",
-        "description": "Sends one prompt through the configured model and returns its reply. Returns `503` when the connection is not configured and `502` when the provider rejects or cannot answer the request. Management accounts only.",
+        "description": "Sends one prompt through the configured model and returns its reply. Returns `503` when the connection is not configured and `502` when the provider rejects or cannot answer the request. Owner only.",
         "operationId": "test_ai_connection",
         "requestBody": {
           "content": {
@@ -5918,7 +5918,7 @@
               }
             ],
             "title": "Api Key",
-            "description": "Write-only API key. Empty or omitted keeps the stored key.",
+            "description": "Write-only API key. Empty or omitted keeps the stored key unless the base URL changes, in which case the stored key is cleared.",
             "writeOnly": true
           },
           "model_id": {

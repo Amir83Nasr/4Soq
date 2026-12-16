@@ -7,7 +7,11 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.security import hash_token, new_session_token, verify_password
+from app.core.security import (
+    hash_token,
+    new_session_token,
+    verify_password_or_dummy,
+)
 from app.models import Admin, AdminSession
 from app.repositories import AdminRepository, AdminSessionRepository
 from app.schemas import LoginIn
@@ -22,7 +26,8 @@ class AuthService:
 
     def login(self, payload: LoginIn) -> str | None:
         admin = self._admins.get_by_username(payload.username)
-        if admin is None or not verify_password(admin.password_hash, payload.password):
+        password_hash = admin.password_hash if admin is not None else None
+        if not verify_password_or_dummy(password_hash, payload.password) or admin is None:
             return None
         now = datetime.now(UTC)
         self._sessions.delete_expired(now)

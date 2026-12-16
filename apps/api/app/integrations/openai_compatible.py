@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Literal, TypedDict
@@ -24,6 +25,10 @@ import httpx
 log = logging.getLogger("charsooq.ai")
 
 DEFAULT_TIMEOUT_SECONDS = 90.0
+# Stream bounds: one line, the whole visible reply, and total wall-clock time.
+MAX_STREAM_LINE_BYTES = 64 * 1024
+MAX_STREAM_OUTPUT_CHARS = 200_000
+MAX_STREAM_DURATION_SECONDS = 300.0
 
 
 class AIMessage(TypedDict):
@@ -234,6 +239,29 @@ class OpenAICompatibleClient:
             )
         return AICompletion(text=text, model=_completion_model(body, self._model_id))
 
+    def _iter_stream_lines(self, response: httpx.Response, deadline: float) -> Iterator[str]:
+        """Decode SSE lines with per-line and total-duration limits."""
+        buffer = bytearray()
+        for chunk in response.iter_bytes():
+            if time.monotonic() > deadline:
+                raise AIResponseError("AI provider stream timed out")
+            buffer.extend(chunk)
+            while True:
+                index = buffer.find(b"\n")
+                if index < 0:
+                    break
+                raw = bytes(buffer[:index])
+                del buffer[: index + 1]
+                if len(raw) > MAX_STREAM_LINE_BYTES:
+                    raise AIResponseError("AI provider stream line too long")
+                yield raw.decode("utf-8", errors="replace").rstrip("\r")
+            if len(buffer) > MAX_STREAM_LINE_BYTES:
+                raise AIResponseError("AI provider stream line too long")
+        if buffer:
+            if len(buffer) > MAX_STREAM_LINE_BYTES:
+                raise AIResponseError("AI provider stream line too long")
+            yield bytes(buffer).decode("utf-8", errors="replace").rstrip("\r")
+
     def stream(
         self,
         messages: Sequence[AIMessage],
@@ -243,10 +271,13 @@ class OpenAICompatibleClient:
         """Yield visible answer text as the provider emits it.
 
         Errors are raised while the returned iterator is consumed, because the
-        HTTP request itself is opened lazily.
+        HTTP request itself is opened lazily. Output size, line length, and
+        total duration are bounded so a slow or hostile endpoint cannot pin a
+        worker indefinitely.
         """
         self._ensure_configured()
         payload = self._payload(messages, system_prompt=system_prompt, stream=True)
+        deadline = time.monotonic() + MAX_STREAM_DURATION_SECONDS
 
         try:
             with (
@@ -284,12 +315,14 @@ class OpenAICompatibleClient:
                     text = _completion_text(body)
                     if not text:
                         raise AIResponseError("AI provider returned an empty completion")
+                    if len(text) > MAX_STREAM_OUTPUT_CHARS:
+                        raise AIResponseError("AI provider stream exceeded the length limit")
                     yield text
                     return
 
                 emitted = False
-                for raw_line in response.iter_lines():
-                    line = raw_line.rstrip("\r")
+                total_chars = 0
+                for line in self._iter_stream_lines(response, deadline):
                     if not line.startswith("data:"):
                         continue
                     data = line[5:].strip()
@@ -306,6 +339,9 @@ class OpenAICompatibleClient:
                         raise AIResponseError(f"AI provider stream error: {stream_error}")
                     text = _delta_text(chunk)
                     if text:
+                        total_chars += len(text)
+                        if total_chars > MAX_STREAM_OUTPUT_CHARS:
+                            raise AIResponseError("AI provider stream exceeded the length limit")
                         emitted = True
                         yield text
                 if not emitted:

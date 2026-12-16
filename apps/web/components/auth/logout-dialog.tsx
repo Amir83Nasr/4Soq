@@ -43,6 +43,7 @@ export function LogoutDialog({
           <ResponsiveDialogClose
             render={
               <Button
+                autoFocus
                 variant="outline"
                 className="h-11 w-full md:h-9 md:w-auto"
               />
@@ -56,7 +57,6 @@ export function LogoutDialog({
             onClick={() => void onConfirm()}
             disabled={pending}
             aria-busy={pending}
-            autoFocus
           >
             <BusyLabel
               busy={pending}

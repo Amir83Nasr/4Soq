@@ -1,5 +1,6 @@
 "use client"
 
+import dynamic from "next/dynamic"
 import { useEffect, useMemo, useState } from "react"
 import { Badge } from "@workspace/ui/primitives/badge"
 import { Button } from "@workspace/ui/primitives/button"
@@ -8,6 +9,7 @@ import { Spinner } from "@workspace/ui/primitives/spinner"
 import { PersianNumber } from "@workspace/ui/persian/persian-number"
 import { Price } from "@workspace/ui/persian/price"
 import { formatJalaliParts, toJalaliPartsUtc } from "@workspace/ui/lib/jalali"
+import { formatPersianNumber } from "@workspace/ui/lib/number"
 import { cn } from "@workspace/ui/lib/utils"
 import {
   ApiRequestError,
@@ -21,10 +23,12 @@ import {
   PeriodRangePicker,
   type CustomRange,
 } from "@/components/reports/period-range-picker"
-import {
-  ProductCardexChart,
-  type CardexDirection,
-} from "./product-cardex-chart"
+import type { CardexDirection } from "./product-cardex-chart"
+
+const ProductCardexChart = dynamic(
+  () => import("./product-cardex-chart").then((m) => m.ProductCardexChart),
+  { ssr: false }
+)
 type CardexView = "bar" | "line" | "table"
 
 function isoDayToJalali(iso: string) {
@@ -173,6 +177,7 @@ export function ProductCardexPanel({ productId }: { productId: number }) {
   const [report, setReport] = useState<ProductCardex | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
 
   // The manual window is applied only after both ends are confirmed; until
   // then the previous report stays visible behind the picker.
@@ -180,23 +185,32 @@ export function ProductCardexPanel({ productId }: { productId: number }) {
   useEffect(() => {
     if (period === "custom" && customRange === null) return
     let cancelled = false
+    const controller = new AbortController()
     setLoading(true)
     setError(null)
     api
-      .productCardex(productId, period, customRange ?? undefined)
+      .productCardex(
+        productId,
+        period,
+        customRange ?? undefined,
+        controller.signal
+      )
       .then((data) => {
         if (!cancelled) setReport(data)
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(cardexError(err))
+        if (cancelled) return
+        if (err instanceof DOMException && err.name === "AbortError") return
+        setError(cardexError(err))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
     return () => {
       cancelled = true
+      controller.abort()
     }
-  }, [productId, period, customRange])
+  }, [productId, period, customRange, reloadKey])
 
   // Refetches keep the previous report on screen; only the first load for a
   // product uses the skeleton.
@@ -255,12 +269,20 @@ export function ProductCardexPanel({ productId }: { productId: number }) {
       </div>
 
       {error ? (
-        <p
+        <div
           role="alert"
-          className="rounded-2xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
         >
-          {error}
-        </p>
+          <span>{error}</span>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setReloadKey((key) => key + 1)}
+            className="h-9 sm:h-8"
+          >
+            تلاش مجدد
+          </Button>
+        </div>
       ) : null}
 
       {report === null ? (
@@ -303,8 +325,8 @@ export function ProductCardexPanel({ productId }: { productId: number }) {
             <p className="px-1 text-[11px] leading-5 text-muted-foreground">
               {cancelledCount > 0
                 ? view === "table"
-                  ? `تعداد ${cancelledCount} فاکتور باطل فقط در جدول نمایش داده شده و در جمع بالا لحاظ نشده است.`
-                  : `تعداد ${cancelledCount} فاکتور باطل در نمودار و جمع بالا لحاظ نشده است.`
+                  ? `تعداد ${formatPersianNumber(cancelledCount)} فاکتور باطل فقط در جدول نمایش داده شده و در جمع بالا لحاظ نشده است.`
+                  : `تعداد ${formatPersianNumber(cancelledCount)} فاکتور باطل در نمودار و جمع بالا لحاظ نشده است.`
                 : "جمع بالا بر اساس فاکتورهای معتبر پارسینا محاسبه شده است."}
             </p>
           ) : null}

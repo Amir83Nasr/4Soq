@@ -134,9 +134,11 @@ function FilledSlotCard({
   onDelete: () => void
 }) {
   const [url, setUrl] = useState(listing.url)
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   useEffect(() => {
     setUrl(listing.url)
+    setConfirmDelete(false)
   }, [listing])
 
   const trimmedUrl = url.trim()
@@ -185,7 +187,7 @@ function FilledSlotCard({
           href={listing.url}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-border bg-background px-3 text-xs font-medium text-foreground shadow-xs transition-[color,background-color,border-color] hover:bg-muted active:scale-[0.98] sm:h-8"
+          className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-border bg-background px-3 text-xs font-medium text-foreground shadow-xs transition-[color,background-color,border-color] hover:bg-muted active:scale-[0.98] sm:h-8"
         >
           مشاهده در فروشگاه
           <ExternalLink
@@ -348,6 +350,7 @@ function FilledSlotCard({
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
                   event.preventDefault()
+                  if (canPersist) persistLink()
                   ;(event.target as HTMLInputElement).blur()
                 }
               }}
@@ -361,7 +364,7 @@ function FilledSlotCard({
               autoCapitalize="off"
               spellCheck={false}
               inputMode="url"
-              className="h-9 w-full min-w-0 text-left text-sm text-ellipsis placeholder:font-normal placeholder:text-muted-foreground/40"
+              className="h-9 w-full min-w-0 text-left text-sm text-ellipsis placeholder:font-normal placeholder:text-muted-foreground/70"
               required
               disabled={busy}
             />
@@ -415,15 +418,38 @@ function FilledSlotCard({
             )}
           </span>
           <span className="col-span-2 flex gap-1 sm:col-span-1 sm:ms-auto">
-            <Button
-              size="sm"
-              variant="destructive"
-              disabled={busy}
-              onClick={onDelete}
-              className="h-11 w-full rounded-2xl sm:h-8 sm:w-auto"
-            >
-              <Trash2 /> حذف
-            </Button>
+            {confirmDelete ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={busy}
+                  onClick={onDelete}
+                  className="h-11 flex-1 rounded-2xl sm:h-8 sm:flex-none"
+                >
+                  <Trash2 /> تأیید حذف
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => setConfirmDelete(false)}
+                  className="h-11 rounded-2xl sm:h-8"
+                >
+                  انصراف
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="sm"
+                variant="destructive"
+                disabled={busy}
+                onClick={() => setConfirmDelete(true)}
+                className="h-11 w-full rounded-2xl sm:h-8 sm:w-auto"
+              >
+                <Trash2 /> حذف
+              </Button>
+            )}
           </span>
         </div>
       ) : null}
@@ -483,7 +509,7 @@ function EmptySlotCard({
             autoCapitalize="off"
             spellCheck={false}
             inputMode="url"
-            className="h-9 w-full min-w-0 text-left text-sm text-ellipsis placeholder:font-normal placeholder:text-muted-foreground/40"
+            className="h-9 w-full min-w-0 text-left text-sm text-ellipsis placeholder:font-normal placeholder:text-muted-foreground/70"
             required
             disabled={busy}
           />
@@ -547,15 +573,17 @@ export function ProductCompetitorPrices({
   const trackingOnly = stores.some((store) => TRACKING_STORES.has(store))
   const [listings, setListings] = useState<CompetitorListing[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [busyKey, setBusyKey] = useState<number | string | null>(null)
   const [checkAllBusy, setCheckAllBusy] = useState(false)
 
   const refresh = useCallback(async () => {
     setLoading(true)
+    setLoadError(null)
     try {
       setListings(await api.competitorListings(productId))
     } catch (err) {
-      toast.error(toPersianError(err))
+      setLoadError(toPersianError(err))
     } finally {
       setLoading(false)
     }
@@ -566,8 +594,10 @@ export function ProductCompetitorPrices({
   }, [refresh])
 
   useEffect(() => {
-    if (!loading) onListingsChanged?.(listings)
-  }, [listings, loading, onListingsChanged])
+    // A failed read must not overwrite the parent's server-provided prices
+    // with an empty list.
+    if (!loading && loadError === null) onListingsChanged?.(listings)
+  }, [listings, loading, loadError, onListingsChanged])
 
   async function mutate(
     id: number,
@@ -695,6 +725,44 @@ export function ProductCompetitorPrices({
         ) : null}
       </div>
 
+      {loadError && listings.length > 0 ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+        >
+          <span>{loadError}</span>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={loading}
+            onClick={() => void refresh()}
+            className="h-9 sm:h-8"
+          >
+            تلاش مجدد
+          </Button>
+        </div>
+      ) : null}
+
+      {loadError && listings.length === 0 && !loading ? (
+        <div
+          role="alert"
+          className="flex flex-col items-start gap-3 rounded-2xl border border-destructive/30 bg-destructive/5 p-4 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="space-y-1">
+            <p className="text-sm font-medium">دریافت لینک‌های رقبا ممکن نشد.</p>
+            <p className="text-sm text-muted-foreground">{loadError}</p>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void refresh()}
+            className="h-9 sm:h-8"
+          >
+            تلاش مجدد
+          </Button>
+        </div>
+      ) : null}
+
       {loading ? (
         <div
           className="grid gap-3 sm:grid-cols-2"
@@ -727,7 +795,7 @@ export function ProductCompetitorPrices({
             </div>
           ))}
         </div>
-      ) : (
+      ) : loadError && listings.length === 0 ? null : (
         <div className="grid gap-3 sm:grid-cols-2">
           {stores.map((store) => {
             const listing = byStore.get(store)

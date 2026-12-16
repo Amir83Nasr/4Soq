@@ -1,6 +1,8 @@
 "use client"
 
 import { useEffect, useState } from "react"
+
+import { SettingsLoadError } from "./settings-load-error"
 import { FlaskConical } from "lucide-react"
 
 import { BusyLabel } from "@workspace/ui/primitives/busy-label"
@@ -24,6 +26,8 @@ export function AISettingsForm() {
   const [reportPrompt, setReportPrompt] = useState("")
   const [apiKeySet, setApiKeySet] = useState(false)
   const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [reloadToken, setReloadToken] = useState(0)
   const [busy, setBusy] = useState(false)
   const [testing, setTesting] = useState(false)
 
@@ -39,6 +43,7 @@ export function AISettingsForm() {
 
   useEffect(() => {
     let cancelled = false
+    setLoadError(null)
     api
       .aiSettings()
       .then((data) => {
@@ -49,14 +54,13 @@ export function AISettingsForm() {
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          toast.error(err instanceof Error ? err.message : "خطایی رخ داد.")
-          setLoaded(true)
+          setLoadError(err instanceof Error ? err.message : "خطایی رخ داد.")
         }
       })
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [reloadToken])
 
   async function save() {
     setBusy(true)
@@ -91,6 +95,18 @@ export function AISettingsForm() {
     } finally {
       setTesting(false)
     }
+  }
+
+  if (loadError) {
+    return (
+      <SettingsLoadError
+        message={loadError}
+        onRetry={() => {
+          setLoadError(null)
+          setReloadToken((token) => token + 1)
+        }}
+      />
+    )
   }
 
   if (!loaded) {

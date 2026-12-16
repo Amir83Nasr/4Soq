@@ -214,9 +214,11 @@ class BackupService:
                 raise InvalidArchiveError("archive_empty")
 
             try:
-                self._tools.verify(partial)
+                toc = self._tools.verify(partial)
             except PgToolError as error:
                 raise InvalidArchiveError(error.code) from None
+            if "products" not in self._tools.table_data_tables(toc):
+                raise InvalidArchiveError("archive_invalid")
 
             final_path = directory / upload_archive_name()
             os.chmod(partial, 0o600)

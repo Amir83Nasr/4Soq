@@ -1,6 +1,9 @@
 """AI settings, completion service, and chat-completions client (mocked HTTP)."""
 
 import json
+import socket
+import time
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -177,6 +180,47 @@ def test_client_stream_falls_back_to_a_full_json_body() -> None:
     assert list(_client(handler).stream([])) == ["سلام"]
 
 
+def test_client_stream_rejects_oversized_lines_and_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def long_line(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=b"data: " + b"x" * 70_000 + b"\n\n",
+        )
+
+    with pytest.raises(AIResponseError):
+        list(_client(long_line).stream([]))
+
+    def oversize_output(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=b'data: {"choices":[{"delta":{"content":"123456"}}]}\n\ndata: [DONE]\n\n',
+        )
+
+    monkeypatch.setattr(
+        "app.integrations.openai_compatible.MAX_STREAM_OUTPUT_CHARS",
+        5,
+    )
+    with pytest.raises(AIResponseError):
+        list(_client(oversize_output).stream([]))
+
+
+def test_client_stream_enforces_a_total_duration(monkeypatch: pytest.MonkeyPatch) -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content='data: {"choices":[{"delta":{"content":"سلام"}}]}\n\ndata: [DONE]\n\n'.encode(),
+        )
+
+    monkeypatch.setattr("app.integrations.openai_compatible.MAX_STREAM_DURATION_SECONDS", -1.0)
+    with pytest.raises(AIResponseError):
+        list(_client(handler).stream([]))
+
+
 def test_client_stream_maps_auth_and_provider_errors() -> None:
     def unauthorized(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(401, json={"error": {"message": "bad key"}})
@@ -215,19 +259,19 @@ def test_client_stream_rejects_empty_streams_and_error_frames() -> None:
     assert "quota exceeded" in str(excinfo.value)
 
 
-# ── Management-only settings ────────────────────────────────
+# ── Owner-only settings ─────────────────────────────────────
 
 
-def test_ai_settings_require_a_management_account(client: TestClient) -> None:
+def test_ai_settings_require_the_owner(client: TestClient) -> None:
     assert client.get(SETTINGS_URL).status_code == 401
     assert client.put(SETTINGS_URL, json={"model_id": "x"}).status_code == 401
     assert client.post(TEST_URL, json={"prompt": "سلام"}).status_code == 401
 
-    # Admins can read, save, and test the shared connection.
+    # Admins cannot read, save, or test the shared connection.
     login(client)
-    assert client.get(SETTINGS_URL).status_code == 200
-    assert client.put(SETTINGS_URL, json={"model_id": "admin-model"}).status_code == 200
-    assert client.post(TEST_URL, json={"prompt": "سلام"}).status_code == 503
+    assert client.get(SETTINGS_URL).status_code == 403
+    assert client.put(SETTINGS_URL, json={"model_id": "admin-model"}).status_code == 403
+    assert client.post(TEST_URL, json={"prompt": "سلام"}).status_code == 403
 
     # Viewers stay read-only.
     created = client.post(
@@ -324,7 +368,34 @@ def test_ai_settings_empty_endpoint_fields_fall_back_to_defaults(client: TestCli
     assert cleared.status_code == 200, cleared.text
     assert cleared.json()["base_url"] == DEFAULT_BASE_URL
     assert cleared.json()["model_id"] == DEFAULT_MODEL_ID
-    assert cleared.json()["api_key_set"] is True
+    # Changing the base URL clears the stored key instead of reusing it.
+    assert cleared.json()["api_key_set"] is False
+
+
+def test_ai_settings_change_base_url_clears_stored_key(client: TestClient) -> None:
+    login_owner(client)
+    client.put(
+        SETTINGS_URL,
+        json={
+            "base_url": "https://ai.example/v1",
+            "api_key": "sk-secret",
+            "model_id": "test-model",
+        },
+    )
+    changed = client.put(SETTINGS_URL, json={"base_url": "https://other.example/v1"})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["base_url"] == "https://other.example/v1"
+    assert changed.json()["api_key_set"] is False
+    assert changed.json()["configured"] is False
+
+    # Supplying a new key together with a new URL keeps the new pair.
+    rotated = client.put(
+        SETTINGS_URL,
+        json={"base_url": "https://third.example/v1", "api_key": "sk-new"},
+    )
+    assert rotated.status_code == 200, rotated.text
+    assert rotated.json()["api_key_set"] is True
+    assert rotated.json()["configured"] is True
 
 
 def test_ai_settings_reject_invalid_values(client: TestClient) -> None:
@@ -332,6 +403,65 @@ def test_ai_settings_reject_invalid_values(client: TestClient) -> None:
     assert client.put(SETTINGS_URL, json={"base_url": "not-a-url"}).status_code == 422
     assert client.put(SETTINGS_URL, json={"base_url": "ftp://ai.test/v1"}).status_code == 422
     assert client.put(SETTINGS_URL, json={"product_system_prompt": "x" * 20_001}).status_code == 422
+
+
+def test_ai_base_url_validation_production_rules(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core import ai_endpoint
+
+    monkeypatch.setattr(ai_endpoint, "get_settings", lambda: SimpleNamespace(is_production=True))
+    monkeypatch.setattr(ai_endpoint, "is_production_deployment", lambda: False)
+
+    with pytest.raises(ValueError):
+        ai_endpoint.validate_ai_base_url("http://ai.example/v1")
+
+    monkeypatch.setattr(
+        ai_endpoint.socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 443))],
+    )
+    with pytest.raises(ValueError):
+        ai_endpoint.validate_ai_base_url("https://ai.example/v1")
+
+    monkeypatch.setattr(
+        ai_endpoint.socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
+        ],
+    )
+    assert ai_endpoint.validate_ai_base_url("https://ai.example/v1") == "https://ai.example/v1"
+
+
+def test_ai_request_refuses_stored_private_base_url(client: TestClient) -> None:
+    login_owner(client)
+    with Session(get_engine()) as session:
+        from app.repositories import AIConfigRepository
+
+        row = AIConfigRepository(session).ensure()
+        row.base_url = "http://127.0.0.1/v1"
+        row.api_key = "sk-test"
+        row.model_id = "test-model"
+        session.commit()
+
+    response = client.post(TEST_URL, json={"prompt": "سلام"})
+    assert response.status_code == 503
+    assert "عمومی" in response.json()["error"]["message"]
+
+
+def test_ai_settings_reject_private_and_credentialed_urls(client: TestClient) -> None:
+    login_owner(client)
+    for bad_url in (
+        "http://127.0.0.1/v1",
+        "http://localhost:8000/v1",
+        "http://10.0.0.5/v1",
+        "http://192.168.1.10/v1",
+        "http://169.254.169.254/latest/meta-data",
+        "http://[::1]/v1",
+        "http://[::ffff:127.0.0.1]/v1",
+        "https://user:pass@ai.example/v1",
+    ):
+        response = client.put(SETTINGS_URL, json={"base_url": bad_url})
+        assert response.status_code == 422, f"{bad_url} -> {response.status_code}"
 
 
 # ── Connection test ─────────────────────────────────────────
@@ -525,6 +655,32 @@ def test_stream_events_turns_an_unexpected_failure_into_a_terminal_error() -> No
     frames = list(_stream_events(AIStream(model="test-model", chunks=chunks())))
     assert any(frame.startswith("event: error") for frame in frames)
     assert not any(frame.startswith("event: done") for frame in frames)
+
+
+def test_stream_events_closes_upstream_when_the_consumer_disconnects() -> None:
+    import threading
+
+    from app.api.routes.ai import _stream_events
+    from app.services.ai import AIStream
+
+    closed = threading.Event()
+
+    def chunks() -> Any:
+        try:
+            yield "یک"
+            while True:
+                time.sleep(0.01)
+                yield "ب"
+        finally:
+            closed.set()
+
+    stream = AIStream(model="test-model", chunks=chunks())
+    events = _stream_events(stream)
+    assert next(events) == ": connected\n\n"
+    # Closing the SSE generator simulates a client disconnect.
+    events.close()
+    assert stream.cancel.is_set()
+    assert closed.wait(2.0)
 
 
 # ── Empty-stream retry ──────────────────────────────────────

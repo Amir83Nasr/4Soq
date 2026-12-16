@@ -25,6 +25,12 @@ from app.core.rate_limit import login_ip_key, login_rate_key, rate_limited
 log = logging.getLogger("charsooq")
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
 
+# Login accepts tiny JSON credentials only; cap the buffered body before any
+# unauthenticated request can allocate large amounts of memory.
+LOGIN_BODY_LIMIT_BYTES = 8 * 1024
+RATE_LIMITED_MESSAGE = "تلاش‌های مکرر؛ لطفاً بعداً تلاش کنید"
+PAYLOAD_TOO_LARGE_MESSAGE = "حجم درخواست بیش از حد مجاز است."
+
 
 _FIELD_LABELS: dict[str, str] = {
     "username": "نام کاربری",
@@ -166,27 +172,70 @@ def create_app() -> FastAPI:
     ) -> Response:
         if request.url.path.endswith("/auth/login") and request.method == "POST":
             ip = request.client.host if request.client else "unknown"
-            username: str | None = None
-            try:
-                body = await request.body()
-                if body:
-                    data = json.loads(body)
-                    if isinstance(data, dict) and isinstance(data.get("username"), str):
-                        username = data["username"]
-            except (ValueError, UnicodeDecodeError):
-                username = None
-            # Two buckets, both incremented so each counts every attempt:
-            # the address (mass username rotation) and the address+username
-            # pair (account-level throttling without a global lockout).
-            ip_limited = rate_limited(login_ip_key(ip))
-            pair_limited = rate_limited(login_rate_key(ip, username))
-            if ip_limited or pair_limited:
+            # Check the address budget before touching the request body.
+            if rate_limited(login_ip_key(ip)):
                 return JSONResponse(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     content={
                         "error": {
                             "code": "rate_limited",
-                            "message": "تلاش‌های مکرر؛ لطفاً بعداً تلاش کنید",
+                            "message": RATE_LIMITED_MESSAGE,
+                        }
+                    },
+                )
+
+            declared = request.headers.get("content-length")
+            if declared is not None:
+                try:
+                    if int(declared) > LOGIN_BODY_LIMIT_BYTES:
+                        return JSONResponse(
+                            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                            content={
+                                "error": {
+                                    "code": "payload_too_large",
+                                    "message": PAYLOAD_TOO_LARGE_MESSAGE,
+                                }
+                            },
+                        )
+                except ValueError:
+                    pass
+            chunks: list[bytes] = []
+            size = 0
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > LOGIN_BODY_LIMIT_BYTES:
+                    return JSONResponse(
+                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                        content={
+                            "error": {
+                                "code": "payload_too_large",
+                                "message": PAYLOAD_TOO_LARGE_MESSAGE,
+                            }
+                        },
+                    )
+                chunks.append(chunk)
+            body = b"".join(chunks)
+            # Cache the bounded body for the downstream handler (Starlette's
+            # Request.body() reuses this attribute and the middleware wrapper
+            # replays it).
+            setattr(request, "_body", body)  # noqa: B010
+
+            username: str | None = None
+            if body:
+                try:
+                    data = json.loads(body)
+                    if isinstance(data, dict) and isinstance(data.get("username"), str):
+                        username = data["username"]
+                except (ValueError, UnicodeDecodeError):
+                    username = None
+            # Pair bucket: account-level throttling without a global lockout.
+            if username and rate_limited(login_rate_key(ip, username)):
+                return JSONResponse(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    content={
+                        "error": {
+                            "code": "rate_limited",
+                            "message": RATE_LIMITED_MESSAGE,
                         }
                     },
                 )
@@ -202,8 +251,9 @@ def create_app() -> FastAPI:
         cookie must be sent cross-site. CORS does not stop a plain HTML form
         from POSTing to the API, and several triggers (sync, backups) take no
         body, so the Origin allowlist is the CSRF boundary in that deployment.
-        Requests without an Origin header (curl, server-to-server, tests) stay
-        allowed; development and Production use SameSite=Lax.
+        Every unsafe browser request must carry an allowlisted Origin; a
+        missing Origin is rejected too. Development and Production use
+        SameSite=Lax.
         """
         settings = get_settings()
         if settings.session_samesite == "none" and request.method not in {
@@ -214,7 +264,7 @@ def create_app() -> FastAPI:
         }:
             origin = (request.headers.get("origin") or "").rstrip("/")
             allowed = {value.rstrip("/") for value in settings.cors_origins}
-            if origin and origin not in allowed:
+            if not origin or origin not in allowed:
                 return JSONResponse(
                     status_code=status.HTTP_403_FORBIDDEN,
                     content={

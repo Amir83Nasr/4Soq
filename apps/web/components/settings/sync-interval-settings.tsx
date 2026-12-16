@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react"
 
+import { SettingsLoadError } from "./settings-load-error"
+
 import { BusyLabel } from "@workspace/ui/primitives/busy-label"
 import { Button } from "@workspace/ui/primitives/button"
 import { Input } from "@workspace/ui/primitives/input"
@@ -34,10 +36,13 @@ function parseHoursInput(value: string): string {
 export function SyncIntervalSettings() {
   const [value, setValue] = useState("")
   const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [reloadToken, setReloadToken] = useState(0)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
     let cancelled = false
+    setLoadError(null)
     api
       .settings()
       .then((data) => {
@@ -48,14 +53,13 @@ export function SyncIntervalSettings() {
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          toast.error(err instanceof Error ? err.message : "خطایی رخ داد.")
-          setLoaded(true)
+          setLoadError(err instanceof Error ? err.message : "خطایی رخ داد.")
         }
       })
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [reloadToken])
 
   async function save() {
     const raw = value.trim().replace(/٫/g, ".")
@@ -83,6 +87,18 @@ export function SyncIntervalSettings() {
     } finally {
       setBusy(false)
     }
+  }
+
+  if (loadError) {
+    return (
+      <SettingsLoadError
+        message={loadError}
+        onRetry={() => {
+          setLoadError(null)
+          setReloadToken((token) => token + 1)
+        }}
+      />
+    )
   }
 
   if (!loaded) {

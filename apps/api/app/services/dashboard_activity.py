@@ -15,7 +15,14 @@ from typing import TYPE_CHECKING, Any
 from app.core.config import ParsinaSettings, get_parsina_settings, get_settings
 from app.core.top_groups import TOP_GROUPS, top_group_of
 from app.integrations.activity_demo import demo_activity
-from app.integrations.parsina import ParsinaClient, ParsinaError, field, integer
+from app.integrations.parsina import (
+    ParsinaClient,
+    ParsinaError,
+    field,
+    integer,
+    invoice_details_many,
+    parsina_client,
+)
 from app.repositories import ProductRepository
 from app.schemas import (
     ActivityCategoryOut,
@@ -76,7 +83,13 @@ class DashboardActivityService:
             to_date=to_date,
         )
 
-        catalog = self._products.activity_catalog()
+        app_settings = get_settings()
+        simulated = (
+            app_settings.app_env == "development" or app_settings.resolved_fixture_dir is not None
+        )
+        # The live no-category call (previous-period comparison) needs neither
+        # the catalog scan nor the section maps.
+        catalog = self._products.activity_catalog() if include_categories or simulated else []
         external_sections: dict[int, str] = {}
         sku_sections: dict[str, str] = {}
         section_weights: dict[str, int] = dict.fromkeys(TOP_GROUPS, 0)
@@ -84,19 +97,17 @@ class DashboardActivityService:
             section = top_group_of(row.main_group_name, row.main_group_id)
             if section is None:
                 continue
-            if row.external_id is not None:
+            if include_categories and row.external_id is not None:
                 external_sections[row.external_id] = section
-            if row.sku:
+            if include_categories and row.sku:
                 sku_sections[row.sku] = section
             section_weights[section] += row.stock_value
-
-        app_settings = get_settings()
 
         # Both simulations always fabricate the daily trend. The saved invoice
         # dumps cover only a fixed date range, so preferring them whenever a
         # window overlaps (the 30-day window always does) would zero-fill every
         # day the dumps miss, including today.
-        if app_settings.app_env == "development" or app_settings.resolved_fixture_dir is not None:
+        if simulated:
             sale_by_day, purchase_by_day, category_totals = demo_activity(
                 from_date=window.from_date,
                 to_date=window.to_date,
@@ -161,20 +172,15 @@ class DashboardActivityService:
         window: CardexPeriod,
         include_categories: bool,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[list[dict[str, Any]]]]:
-        with ParsinaClient(settings, transport=self._transport) as client:
+        with parsina_client(settings, transport=self._transport) as client:
             sale_invoices = self._list(client, kind="sale", window=window)
             purchase_invoices = self._list(client, kind="purchase", window=window)
             if not include_categories:
                 return sale_invoices, purchase_invoices, []
-            details: list[list[dict[str, Any]]] = []
-            for invoice in self._active(sale_invoices)[:MAX_DETAIL_INVOICES]:
-                invoice_id = integer(field(invoice, "id"))
-                if invoice_id is None:
-                    continue
-                try:
-                    details.append(client.invoice_details(kind="sale", invoice_id=invoice_id))
-                except ParsinaError:
-                    log.warning("dashboard sale invoice %s details unavailable", invoice_id)
+            active = self._active(sale_invoices)[:MAX_DETAIL_INVOICES]
+            invoice_ids = [integer(field(invoice, "id")) for invoice in active]
+            fetched = invoice_details_many(client, kind="sale", invoice_ids=invoice_ids)
+            details = [rows for rows in fetched if rows is not None]
         return sale_invoices, purchase_invoices, details
 
     @staticmethod

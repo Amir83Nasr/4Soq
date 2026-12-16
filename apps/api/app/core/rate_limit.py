@@ -17,6 +17,22 @@ log = logging.getLogger("charsooq.rate_limit")
 _rate_buckets: dict[str, list[float]] = defaultdict(list)
 RATE_LIMIT = 10
 RATE_WINDOW_S = 60.0
+# Hard bound on in-memory buckets so rotating usernames/addresses cannot grow
+# memory without limit. Once full, stale buckets are pruned; new keys fail
+# closed until space frees up.
+MAX_BUCKETS = 10_000
+_PRUNE_INTERVAL_S = 30.0
+_last_prune = 0.0
+
+
+def _prune_buckets(now: float) -> None:
+    """Drop buckets whose newest attempt is outside the active window."""
+    global _last_prune
+    _last_prune = now
+    cutoff = now - RATE_WINDOW_S
+    stale = [key for key, stamps in _rate_buckets.items() if not stamps or stamps[-1] <= cutoff]
+    for key in stale:
+        del _rate_buckets[key]
 
 
 class RateLimiter(Protocol):
@@ -28,11 +44,18 @@ class MemoryRateLimiter:
 
     def is_limited(self, key: str) -> bool:
         now = time.monotonic()
-        bucket = [t for t in _rate_buckets[key] if now - t < RATE_WINDOW_S]
-        _rate_buckets[key] = bucket
+        if now - _last_prune >= _PRUNE_INTERVAL_S:
+            _prune_buckets(now)
+        bucket = [t for t in _rate_buckets.get(key, []) if now - t < RATE_WINDOW_S]
         if len(bucket) >= RATE_LIMIT:
+            _rate_buckets[key] = bucket
             return True
+        if key not in _rate_buckets and len(_rate_buckets) >= MAX_BUCKETS:
+            _prune_buckets(now)
+            if len(_rate_buckets) >= MAX_BUCKETS:
+                return True
         bucket.append(now)
+        _rate_buckets[key] = bucket
         return False
 
 
@@ -45,6 +68,7 @@ class RedisRateLimiter:
         except ImportError as exc:
             raise RuntimeError("redis package is required for REDIS_URL") from exc
         self._client = redis.Redis.from_url(url, socket_timeout=2.0)
+        self._fallback = MemoryRateLimiter()
 
     def is_limited(self, key: str) -> bool:
         rkey = f"charsooq:ratelimit:{key}"
@@ -54,8 +78,10 @@ class RedisRateLimiter:
                 self._client.expire(rkey, int(RATE_WINDOW_S))
             return count > RATE_LIMIT
         except Exception:
-            log.warning("redis rate-limit unavailable, failing open", exc_info=True)
-            return False
+            # Fail closed: keep throttling with the local window instead of
+            # disabling login protection while Redis is unavailable.
+            log.warning("redis rate-limit unavailable, using memory fallback", exc_info=True)
+            return self._fallback.is_limited(key)
 
 
 _limiter: RateLimiter | None = None
@@ -85,8 +111,9 @@ def get_limiter() -> RateLimiter:
 
 def reset_rate_limits() -> None:
     """Test hook — clears in-memory login buckets between test clients."""
-    global _limiter
+    global _limiter, _last_prune
     _rate_buckets.clear()
+    _last_prune = 0.0
     _limiter = None
 
 
@@ -101,7 +128,9 @@ def login_rate_key(ip: str, username: str | None = None) -> str:
     A username-only bucket would let one attacker lock a legitimate account
     out from any address, so the pair stays the account-level guard.
     """
-    name = (username or "").strip().lower()
+    # Bound the key length: the login schema caps usernames at 64 chars, and an
+    # attacker must not be able to grow bucket keys with oversized input.
+    name = (username or "").strip().lower()[:64]
     return f"{ip}:{name}" if name else ip
 
 

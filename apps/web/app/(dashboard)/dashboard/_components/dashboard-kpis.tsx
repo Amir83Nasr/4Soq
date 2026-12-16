@@ -61,7 +61,7 @@ export function DashboardKpis({ overview, threshold }: DashboardKpisProps) {
       >
         <KpiCard>
           <KpiLabel icon={<Package className="size-4" aria-hidden="true" />}>
-            کل کالاها
+            کل کالا‌ها
           </KpiLabel>
           <p className="text-xl font-bold sm:text-2xl">
             <PersianNumber value={overview.total} />

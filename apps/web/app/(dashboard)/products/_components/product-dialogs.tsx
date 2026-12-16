@@ -196,11 +196,15 @@ export function ProductDetailDialog(props: {
   type DetailTab = "cardex" | "analysis" | "links" | "bounds"
   // Cardex is the primary tab and opens by default for every selected product.
   const [activeTab, setActiveTab] = useState<DetailTab>("cardex")
+  const [visitedTabs, setVisitedTabs] = useState<Set<DetailTab>>(
+    () => new Set(["cardex"])
+  )
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     setLocalProduct(selected)
     setActiveTab("cardex")
+    setVisitedTabs(new Set(["cardex"]))
   }, [selected])
 
   // A tab switch should start at the top of the new panel, never inherit the
@@ -283,7 +287,7 @@ export function ProductDetailDialog(props: {
     }
   }
 
-  /** Only the active tab is mounted, so link fetches never duplicate. */
+  /** Mounted on first visit and kept mounted afterwards to preserve edits. */
   function linksPanel() {
     if (!product || !topGroup) return null
     return (
@@ -502,11 +506,18 @@ export function ProductDetailDialog(props: {
 
                 <Tabs
                   value={activeTab}
-                  onValueChange={(value) => setActiveTab(value as DetailTab)}
+                  onValueChange={(value) => {
+                    const next = value as DetailTab
+                    setActiveTab(next)
+                    setVisitedTabs((current) =>
+                      current.has(next) ? current : new Set(current).add(next)
+                    )
+                  }}
                   className="gap-2"
                 >
                   <TabsList
                     variant="line"
+                    aria-label="بخش‌های جزئیات کالا"
                     className="no-scrollbar max-w-full self-start overflow-x-auto"
                   >
                     <TabsTrigger value="cardex">کارتکس کالا</TabsTrigger>
@@ -516,7 +527,11 @@ export function ProductDetailDialog(props: {
                       محدودیت قیمت پیشنهادی
                     </TabsTrigger>
                   </TabsList>
-                  <TabsContent value="cardex" className={TAB_PANEL_CLASS}>
+                  <TabsContent
+                    value="cardex"
+                    keepMounted
+                    className={TAB_PANEL_CLASS}
+                  >
                     <ProductCardexPanel productId={product.id} />
                   </TabsContent>
                   <TabsContent
@@ -533,11 +548,19 @@ export function ProductDetailDialog(props: {
                       canManage={canManageAI}
                     />
                   </TabsContent>
-                  <TabsContent value="links" className={TAB_PANEL_CLASS}>
-                    {linksPanel()}
+                  <TabsContent
+                    value="links"
+                    keepMounted
+                    className={TAB_PANEL_CLASS}
+                  >
+                    {visitedTabs.has("links") ? linksPanel() : null}
                   </TabsContent>
-                  <TabsContent value="bounds" className={TAB_PANEL_CLASS}>
-                    {boundsPanel()}
+                  <TabsContent
+                    value="bounds"
+                    keepMounted
+                    className={TAB_PANEL_CLASS}
+                  >
+                    {visitedTabs.has("bounds") ? boundsPanel() : null}
                   </TabsContent>
                 </Tabs>
               </div>

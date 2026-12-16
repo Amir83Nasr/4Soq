@@ -247,7 +247,7 @@ export function SalesPlansView({ canManage }: { canManage: boolean }) {
                 tabIndex={0}
                 aria-rowindex={index + 2}
                 aria-label={`مشاهده گزارش فروش ${plan.title}`}
-                className="cursor-pointer"
+                className="cursor-pointer focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
                 onClick={() =>
                   router.push(`/reports/sales?sale_type_id=${plan.id}`)
                 }

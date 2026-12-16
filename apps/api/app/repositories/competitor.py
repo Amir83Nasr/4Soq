@@ -5,9 +5,9 @@ from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
-from sqlalchemy import ColumnElement, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql import Select
 
 from app.models import CompetitorListing, CompetitorPriceObservation, Product
@@ -42,27 +42,83 @@ class CompetitorRepository:
     def daily_price_changes(self, listing_ids: set[int]) -> dict[int, DailyPriceChange]:
         """Latest and previous daily observation per listing.
 
-        Observations are upserted once per UTC day, so the second row is the
-        previous day's snapshot. A listing with only one day of history has no
-        change yet; a same-day duplicate from older data is skipped.
+        Observations are upserted once per UTC day, so the previous-day row is
+        the last observation recorded on an earlier calendar date. The query
+        reads only the newest row plus one indexed lookup per listing instead
+        of ranking the entire observation history.
         """
         if not listing_ids:
             return {}
-        rows = self._session.execute(self._ranked_observations(listing_ids)).all()
-        by_listing: dict[int, list[tuple[int, Decimal, str, datetime]]] = {}
-        for row in rows:
-            by_listing.setdefault(int(row.listing_id), []).append(
-                (int(row.id), row.price, row.currency, row.observed_at)
+        obs = CompetitorPriceObservation
+        newer = aliased(CompetitorPriceObservation)
+        latest = (
+            select(
+                obs.id.label("latest_id"),
+                obs.listing_id.label("listing_id"),
+                obs.price.label("latest_price"),
+                obs.currency.label("latest_currency"),
+                obs.observed_at.label("latest_at"),
             )
+            .where(
+                obs.listing_id.in_(listing_ids),
+                obs.price.is_not(None),
+                ~exists(
+                    select(1)
+                    .where(
+                        newer.listing_id == obs.listing_id,
+                        newer.price.is_not(None),
+                        or_(
+                            newer.observed_at > obs.observed_at,
+                            and_(
+                                newer.observed_at == obs.observed_at,
+                                newer.id > obs.id,
+                            ),
+                        ),
+                    )
+                    .correlate(obs)
+                ),
+            )
+            .subquery()
+        )
+        candidate = aliased(CompetitorPriceObservation)
+        previous_id = (
+            select(candidate.id)
+            .where(
+                candidate.listing_id == latest.c.listing_id,
+                candidate.price.is_not(None),
+                candidate.observed_at < latest.c.latest_at,
+                func.date(candidate.observed_at) < func.date(latest.c.latest_at),
+            )
+            .order_by(candidate.observed_at.desc(), candidate.id.desc())
+            .limit(1)
+            .correlate(latest)
+            .scalar_subquery()
+        )
+        previous = aliased(CompetitorPriceObservation)
+        rows = self._session.execute(
+            select(
+                latest.c.latest_id,
+                latest.c.listing_id,
+                latest.c.latest_price,
+                latest.c.latest_currency,
+                latest.c.latest_at,
+                previous.id.label("previous_id"),
+                previous.price.label("previous_price"),
+                previous.currency.label("previous_currency"),
+                previous.observed_at.label("previous_at"),
+            )
+            .select_from(latest)
+            .outerjoin(previous, previous.id == previous_id)
+        ).all()
+
         changes: dict[int, DailyPriceChange] = {}
-        for listing_id, observations in by_listing.items():
-            latest_id, latest_price, latest_currency, latest_at = observations[0]
-            previous: tuple[int, Decimal, str, datetime] | None = None
-            for candidate in observations[1:]:
-                if candidate[3].date() < latest_at.date():
-                    previous = candidate
-                    break
-            if previous is None:
+        for row in rows:
+            listing_id = int(row.listing_id)
+            latest_id = int(row.latest_id)
+            latest_price: Decimal = row.latest_price
+            latest_currency: str = row.latest_currency
+            latest_at: datetime = row.latest_at
+            if row.previous_id is None or row.previous_price is None:
                 changes[listing_id] = DailyPriceChange(
                     latest_observed_at=latest_at,
                     previous_price=None,
@@ -71,11 +127,10 @@ class CompetitorRepository:
                     price_change_percent=None,
                 )
                 continue
-            previous_id, previous_price, previous_currency, previous_at = previous
             change: float | None = None
-            if previous_id != latest_id:
+            if int(row.previous_id) != latest_id:
                 latest_toman = _to_toman(latest_price, latest_currency)
-                previous_toman = _to_toman(previous_price, previous_currency)
+                previous_toman = _to_toman(row.previous_price, row.previous_currency)
                 if previous_toman > 0:
                     change = round(
                         float((latest_toman - previous_toman) / previous_toman * 100),
@@ -83,41 +138,19 @@ class CompetitorRepository:
                     )
             changes[listing_id] = DailyPriceChange(
                 latest_observed_at=latest_at,
-                previous_price=previous_price,
-                previous_currency=previous_currency,
-                previous_observed_at=previous_at,
+                previous_price=row.previous_price,
+                previous_currency=row.previous_currency,
+                previous_observed_at=row.previous_at,
                 price_change_percent=change,
             )
         return changes
 
-    def _ranked_observations(self, listing_ids: set[int]) -> Any:
-        observations = CompetitorPriceObservation
-        rank = func.row_number().over(
-            partition_by=observations.listing_id,
-            order_by=(observations.observed_at.desc(), observations.id.desc()),
-        )
-        stmt = select(
-            observations.id,
-            observations.listing_id,
-            observations.price,
-            observations.currency,
-            observations.observed_at,
-            rank.label("rn"),
-        ).where(
-            observations.listing_id.in_(listing_ids),
-            observations.price.is_not(None),
-        )
-        ranked = stmt.subquery()
-        return (
-            select(
-                ranked.c.id,
-                ranked.c.listing_id,
-                ranked.c.price,
-                ranked.c.currency,
-                ranked.c.observed_at,
+    def clear_observations(self, listing_id: int) -> None:
+        """Delete one listing's observations without loading them into memory."""
+        self._session.execute(
+            delete(CompetitorPriceObservation).where(
+                CompetitorPriceObservation.listing_id == listing_id
             )
-            .where(ranked.c.rn <= 2)
-            .order_by(ranked.c.listing_id, ranked.c.rn)
         )
 
     def list_for_product(self, product_id: int) -> list[CompetitorListing]:

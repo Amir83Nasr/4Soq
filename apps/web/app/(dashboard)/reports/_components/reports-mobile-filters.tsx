@@ -64,8 +64,8 @@ export function ReportsMobileFilters({
                 size="icon"
                 aria-label={
                   activeCount > 0
-                    ? `باز کردن فیلترها، ${activeCount} فیلتر فعال`
-                    : "باز کردن فیلترها"
+                    ? `باز کردن فیلتر‌ها، ${activeCount} فیلتر فعال`
+                    : "باز کردن فیلتر‌ها"
                 }
                 className="relative size-11 shrink-0 rounded-2xl"
               >
@@ -83,13 +83,13 @@ export function ReportsMobileFilters({
             }
           />
           <DrawerContent
-            aria-label={`فیلترهای گزارش ${noun}`}
+            aria-label={`فیلتر‌های گزارش ${noun}`}
             className="max-h-[92dvh]"
           >
             <DrawerHeader className="text-start">
-              <DrawerTitle>فیلترها</DrawerTitle>
+              <DrawerTitle>فیلتر‌ها</DrawerTitle>
               <DrawerDescription>
-                فیلترها را انتخاب کنید؛ نتیجه خودکار به‌روز می‌شود.
+                فیلتر‌ها را انتخاب کنید؛ نتیجه خودکار به‌روز می‌شود.
               </DrawerDescription>
             </DrawerHeader>
             <div className="min-h-0 overflow-y-auto px-1 pb-1">

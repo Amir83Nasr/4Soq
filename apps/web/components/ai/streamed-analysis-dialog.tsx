@@ -44,6 +44,8 @@ import {
   ResponsiveDialogTitle,
 } from "@workspace/ui/primitives/responsive-dialog"
 
+import { useSession } from "@/components/auth/session-provider"
+import { isOwner } from "@/lib/session"
 import {
   ApiRequestError,
   api,
@@ -122,6 +124,8 @@ export function StreamedAnalysisDialog({
   loadSaved: () => Promise<AnalysisReport>
   start: (handlers: AIStreamHandlers, signal: AbortSignal) => Promise<void>
 }) {
+  const { role } = useSession()
+  const canOpenAiSettings = isOwner(role)
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState<"current" | "history">("current")
   const [saved, setSaved] = useState<AnalysisReport | null>(null)
@@ -148,6 +152,7 @@ export function StreamedAnalysisDialog({
   const [savingName, setSavingName] = useState(false)
   const [renameError, setRenameError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null)
 
   const busy = task?.status === "running"
   const phase = task?.phase ?? "reading"
@@ -372,12 +377,50 @@ export function StreamedAnalysisDialog({
         selected && selected.id === entry.id ? null : selected
       )
       if (editingId === entry.id) cancelRename()
+      setConfirmDeleteId(null)
       toast.success("گزارش از تاریخچه حذف شد.")
     } catch (err) {
       toast.error(err instanceof ApiRequestError ? err.message : DELETE_ERROR)
     } finally {
       setDeleting(false)
     }
+  }
+
+  function renderDeleteAction(entry: { id: number }) {
+    if (confirmDeleteId === entry.id) {
+      return (
+        <span className="flex items-center gap-1">
+          <Button
+            type="button"
+            variant="destructive"
+            size="sm"
+            disabled={deleting}
+            aria-busy={deleting}
+            onClick={() => void deleteEntry(entry)}
+            className="h-9 sm:h-8"
+          >
+            {deleting ? "در حال حذف…" : "تأیید حذف"}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={deleting}
+            onClick={() => setConfirmDeleteId(null)}
+            className="h-9 sm:h-8"
+          >
+            انصراف
+          </Button>
+        </span>
+      )
+    }
+    return renderHistoryActionButton({
+      label: "حذف",
+      icon: <Trash2 className="size-3.5" aria-hidden="true" />,
+      onAction: () => setConfirmDeleteId(entry.id),
+      disabled: savingName || deleting,
+      destructive: true,
+    })
   }
 
   function formatHistoryTime(value: string): string {
@@ -584,14 +627,21 @@ export function StreamedAnalysisDialog({
                       {error}
                     </p>
                     <p className="text-[11px] leading-5 text-muted-foreground">
-                      اگر مدل هوش مصنوعی تنظیم نشده است، از{" "}
-                      <Link
-                        href="/settings/ai"
-                        className="underline underline-offset-4"
-                      >
-                        تنظیمات هوش مصنوعی
-                      </Link>{" "}
-                      آن را کامل کنید.
+                      اگر مدل هوش مصنوعی تنظیم نشده است،{" "}
+                      {canOpenAiSettings ? (
+                        <>
+                          از{" "}
+                          <Link
+                            href="/settings/ai"
+                            className="underline underline-offset-4"
+                          >
+                            تنظیمات هوش مصنوعی
+                          </Link>{" "}
+                          آن را کامل کنید.
+                        </>
+                      ) : (
+                        "آن را از طریق سوپر ادمین کامل کنید."
+                      )}
                     </p>
                   </div>
                 ) : null}
@@ -750,15 +800,7 @@ export function StreamedAnalysisDialog({
                             onAction: () => startRename(selectedEntry),
                             disabled: savingName || deleting,
                           })}
-                          {renderHistoryActionButton({
-                            label: "حذف",
-                            icon: (
-                              <Trash2 className="size-3.5" aria-hidden="true" />
-                            ),
-                            onAction: () => void deleteEntry(selectedEntry),
-                            disabled: savingName || deleting,
-                            destructive: true,
-                          })}
+                          {renderDeleteAction(selectedEntry)}
                         </div>
                       </div>
                       <AnalysisDateChip
@@ -876,18 +918,7 @@ export function StreamedAnalysisDialog({
                                     onAction: () => startRename(item),
                                     disabled: deleting,
                                   })}
-                                  {renderHistoryActionButton({
-                                    label: "حذف",
-                                    icon: (
-                                      <Trash2
-                                        className="size-3.5"
-                                        aria-hidden="true"
-                                      />
-                                    ),
-                                    onAction: () => void deleteEntry(item),
-                                    disabled: deleting,
-                                    destructive: true,
-                                  })}
+                                  {renderDeleteAction(item)}
                                 </div>
                               </div>
                             )}

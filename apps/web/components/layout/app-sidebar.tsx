@@ -50,7 +50,12 @@ type NavItem = {
   href?: string
   ownerOnly?: boolean
   // Submenu entries turn the item into a collapsible group instead of a link.
-  children?: { href: string; label: string; icon: LucideIcon }[]
+  children?: {
+    href: string
+    label: string
+    icon: LucideIcon
+    ownerOnly?: boolean
+  }[]
 }
 
 type NavGroup = {
@@ -82,7 +87,12 @@ const NAV: NavGroup[] = [
           { href: "/settings/sync", label: "همگام‌سازی", icon: RefreshCw },
           { href: "/settings/inventory", label: "انبار", icon: PackageMinus },
           { href: "/settings/appearance", label: "نمایش", icon: Palette },
-          { href: "/settings/ai", label: "هوش مصنوعی", icon: Sparkles },
+          {
+            href: "/settings/ai",
+            label: "هوش مصنوعی",
+            icon: Sparkles,
+            ownerOnly: true,
+          },
           { href: "/settings/pricing", label: "قیمت‌گذاری", icon: Sigma },
         ],
       },
@@ -113,7 +123,19 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
   const nav = (canManage ? NAV : NAV.filter((group) => group.group !== "سیستم"))
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => !item.ownerOnly || isOwner(role)),
+      items: group.items
+        .filter((item) => !item.ownerOnly || isOwner(role))
+        .map((item) =>
+          item.children
+            ? {
+                ...item,
+                children: item.children.filter(
+                  (child) => !child.ownerOnly || isOwner(role)
+                ),
+              }
+            : item
+        )
+        .filter((item) => !item.children || item.children.length > 0),
     }))
     .filter((group) => group.items.length > 0)
 

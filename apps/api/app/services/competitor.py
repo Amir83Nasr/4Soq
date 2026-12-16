@@ -152,6 +152,7 @@ def _normalise_size_label(value: str | None) -> str | None:
 
 class CompetitorService:
     def __init__(self, session: Session) -> None:
+        self._session = session
         self._repo = CompetitorRepository(session)
 
     def _changes(self, listing_ids: set[int]) -> dict[int, DailyPriceChange]:
@@ -345,7 +346,8 @@ class CompetitorService:
                 row.manual_updated_at = None
                 # Observations describe the old product; never mix them into
                 # the new link's daily change.
-                row.price_observations.clear()
+                self._repo.clear_observations(row.id)
+                self._session.expire(row, ["price_observations"])
         if size_given:
             if size_label != row.size_label:
                 row.size_label = size_label
@@ -359,7 +361,8 @@ class CompetitorService:
                 # A brand-new selection must be checkable immediately, even if
                 # the previous check was just now.
                 row.last_checked_at = None
-                row.price_observations.clear()
+                self._repo.clear_observations(row.id)
+                self._session.expire(row, ["price_observations"])
         manual_fields_changed = any(
             key in values for key in ("manual_price", "manual_currency", "manual_in_stock")
         )

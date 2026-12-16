@@ -65,14 +65,6 @@ def _connection_env(database_url: str) -> dict[str, str]:
     return env
 
 
-def _truncated_stderr(stderr: bytes | None) -> str:
-    """A short diagnostic for logs; never includes the connection URL."""
-    if not stderr:
-        return ""
-    text = stderr.decode(errors="replace").strip().replace("\n", " ")
-    return text[-300:]
-
-
 class PgTools:
     """Thin, testable wrapper around the PostgreSQL client binaries."""
 
@@ -134,7 +126,8 @@ class PgTools:
             raise PgToolError(DUMP_TIMEOUT) from None
         if result.returncode != 0 or not partial.exists() or partial.stat().st_size == 0:
             partial.unlink(missing_ok=True)
-            log.warning("pg_dump failed: %s", _truncated_stderr(result.stderr))
+            # Never log raw stderr: client tools can echo host, role, or row data.
+            log.warning("pg_dump failed (exit %s)", result.returncode)
             raise PgToolError(DUMP_FAILED)
 
         os.chmod(partial, 0o600)
@@ -156,10 +149,12 @@ class PgTools:
         except subprocess.TimeoutExpired:
             raise PgToolError(ARCHIVE_INVALID) from None
         if result.returncode != 0:
-            log.warning("pg_restore --list failed: %s", _truncated_stderr(result.stderr))
+            log.warning("pg_restore --list failed (exit %s)", result.returncode)
             raise PgToolError(ARCHIVE_INVALID)
         lines = result.stdout.decode(errors="replace").splitlines()
-        if not any(_TABLE_DATA_MARKER in line for line in lines):
+        # A usable restore archive must carry the application's core table;
+        # without it the archive is rejected before it is marked verified.
+        if "products" not in self.table_data_tables(lines):
             raise PgToolError(ARCHIVE_INVALID)
         return lines
 
@@ -205,7 +200,7 @@ class PgTools:
             except subprocess.TimeoutExpired:
                 raise PgToolError(RESTORE_TIMEOUT) from None
             if result.returncode != 0:
-                log.warning("pg_restore data failed: %s", _truncated_stderr(result.stderr))
+                log.warning("pg_restore data failed (exit %s)", result.returncode)
                 raise PgToolError(RESTORE_FAILED)
 
     def run_script(self, database_url: str, script: Path) -> None:
@@ -228,7 +223,7 @@ class PgTools:
         except subprocess.TimeoutExpired:
             raise PgToolError(RESTORE_TIMEOUT) from None
         if result.returncode != 0:
-            log.warning("restore script failed: %s", _truncated_stderr(result.stderr))
+            log.warning("restore script failed (exit %s)", result.returncode)
             raise PgToolError(RESTORE_FAILED)
 
 

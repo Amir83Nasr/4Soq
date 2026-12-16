@@ -75,6 +75,14 @@ export function useWindowedRows<
   const countRef = React.useRef(count)
   countRef.current = count
 
+  // Prefix sums of row heights (length count + 1). Rebuilt only when a row
+  // is measured or the row count changes; scrolling then does binary search
+  // instead of walking every row on each animation frame.
+  const prefixRef = React.useRef<number[] | null>(null)
+  const prefixKeyAtRef = React.useRef<
+    ((index: number) => string | number) | null
+  >(null)
+
   const [win, setWin] = React.useState<RowWindow>(() =>
     initialRowWindow(count, options)
   )
@@ -108,25 +116,52 @@ export function useWindowedRows<
     const viewBottom =
       scrolled + containerRect.height + OVERSCAN_ROWS * estimatedRowHeight
 
-    let acc = 0
-    let start = 0
-    let end = count
-    let topPad = 0
-    for (let i = 0; i < count; i++) {
-      const h = heightAtRefValue(i)
-      if (acc + h <= viewTop) {
-        acc += h
-        start = i + 1
-        topPad = acc
-      } else if (acc < viewBottom) {
-        acc += h
-        end = i + 1
-      } else {
-        break
-      }
+    if (count === 0) {
+      setWin((w) =>
+        w.start === 0 && w.end === 0 && w.topPad === 0 && w.bottomPad === 0
+          ? w
+          : { start: 0, end: 0, topPad: 0, bottomPad: 0 }
+      )
+      return
     }
-    let bottomPad = 0
-    for (let i = end; i < count; i++) bottomPad += heightAtRefValue(i)
+    let prefix = prefixRef.current
+    if (
+      prefix === null ||
+      prefix.length !== count + 1 ||
+      prefixKeyAtRef.current !== keyAtRef.current
+    ) {
+      const rebuilt: number[] = [0]
+      let running = 0
+      for (let i = 0; i < count; i++) {
+        const h = heights.current.get(keyAtRef.current(i)) ?? estimatedRowHeight
+        running += h
+        rebuilt.push(running)
+      }
+      prefix = rebuilt
+      prefixRef.current = rebuilt
+      prefixKeyAtRef.current = keyAtRef.current
+    }
+    const heightAt = (index: number) => prefix?.[index] ?? 0
+    // Largest start whose prefix <= viewTop (all rows above fully hidden).
+    let lo = 0
+    let hi = count + 1
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (heightAt(mid) <= viewTop) lo = mid + 1
+      else hi = mid
+    }
+    const start = Math.min(count, Math.max(0, lo - 1))
+    // First index whose prefix >= viewBottom (rows with top < viewBottom stay).
+    lo = 0
+    hi = count + 1
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (heightAt(mid) < viewBottom) lo = mid + 1
+      else hi = mid
+    }
+    const end = Math.min(count, Math.max(start, lo))
+    const topPad = heightAt(start)
+    const bottomPad = Math.max(0, heightAt(count) - heightAt(end))
 
     setWin((w) =>
       w.start === start &&
@@ -136,16 +171,18 @@ export function useWindowedRows<
         ? w
         : { start, end, topPad, bottomPad }
     )
-
-    function heightAtRefValue(index: number): number {
-      return heights.current.get(keyAtRef.current(index)) ?? estimatedRowHeight
-    }
   }, [estimatedRowHeight])
 
   const schedule = React.useCallback(() => {
     if (rafRef.current) return
     rafRef.current = requestAnimationFrame(() => recompute())
   }, [recompute])
+
+  // A new list order (sort/filter/page) has a new keyAt callback even when the
+  // row count is unchanged: recompute the prefix sums and visible window.
+  React.useEffect(() => {
+    schedule()
+  }, [keyAt, count, schedule])
 
   // Attach once rows exist. NOTE: this must depend on `count`, not run as a
   // mount-only effect: on first mount the table shows the skeleton (no
@@ -172,6 +209,7 @@ export function useWindowedRows<
         const prev = heights.current.get(keyAtRef.current(index))
         if (h > 0 && (prev === undefined || Math.abs(prev - h) > 0.5)) {
           heights.current.set(keyAtRef.current(index), h)
+          prefixRef.current = null
           changed = true
         }
       }
@@ -227,7 +265,7 @@ export function useWindowedRows<
         rowEls.current.delete(index)
       }
     })
-  })
+  }, [win, count])
 
   return { bodyRef, observeRow, win }
 }

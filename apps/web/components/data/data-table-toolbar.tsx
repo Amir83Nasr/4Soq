@@ -15,7 +15,7 @@ type SearchInputProps = Omit<
 export function SearchInput({
   value,
   onChange,
-  placeholder = "جستجو…",
+  placeholder = "جست‌وجو…",
   className,
   ...props
 }: SearchInputProps) {

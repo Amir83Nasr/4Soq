@@ -13,7 +13,6 @@ import type {
   DashboardOverview,
 } from "@/lib/api"
 import { printPdfDocument } from "@/lib/print-pdf"
-import { buildDashboardPdfHtml } from "./dashboard-pdf-report"
 
 /**
  * Exports the dashboard's current period as an A4 black-and-white report:
@@ -41,6 +40,7 @@ export function DashboardPdfExport({
     if (activity === null || exporting) return
     setExporting(true)
     try {
+      const { buildDashboardPdfHtml } = await import("./dashboard-pdf-report")
       const html = buildDashboardPdfHtml({
         periodLabel,
         overview,

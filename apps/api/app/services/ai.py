@@ -10,12 +10,14 @@ default).
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
+from app.core.ai_endpoint import validate_ai_base_url
 from app.integrations.openai_compatible import (
     AIAuthError,
     AICompletion,
@@ -64,6 +66,8 @@ class AIStream:
 
     model: str
     chunks: Iterator[str]
+    # Set by the SSE bridge when the client disconnects so retries stop early.
+    cancel: threading.Event = field(default_factory=threading.Event, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -150,8 +154,13 @@ class AIService:
         report_system_prompt: str | None = None,
     ) -> dict[str, object]:
         row = self._config.ensure()
+        base_url_changed = False
         if base_url is not None:
-            row.base_url = base_url.rstrip("/")
+            normalized = base_url.strip().rstrip("/")
+            current_effective = (row.base_url or "").strip() or DEFAULT_AI_BASE_URL
+            next_effective = normalized or DEFAULT_AI_BASE_URL
+            base_url_changed = next_effective != current_effective
+            row.base_url = normalized
         if model_id is not None:
             row.model_id = model_id
         if product_system_prompt is not None:
@@ -160,9 +169,11 @@ class AIService:
             row.dashboard_system_prompt = dashboard_system_prompt.strip()
         if report_system_prompt is not None:
             row.report_system_prompt = report_system_prompt.strip()
-        # An empty key means "keep the stored one", matching Parsina's password.
         if api_key is not None and api_key != "":
             row.api_key = api_key
+        elif base_url_changed:
+            # The stored key is bound to its endpoint: never send it to a new origin.
+            row.api_key = None
         return self.get_view()
 
     def _client(self, effective: EffectiveAIConfig) -> OpenAICompatibleClient:
@@ -177,6 +188,10 @@ class AIService:
         effective = self._effective(self._config.get())
         if not effective.configured:
             raise AINotConfiguredError(AI_NOT_CONFIGURED_MESSAGE)
+        try:
+            validate_ai_base_url(effective.base_url)
+        except ValueError as exc:
+            raise AINotConfiguredError(str(exc)) from None
         return effective
 
     def complete(self, messages: Sequence[AIMessage], *, system_prompt: str = "") -> AICompletion:
@@ -197,33 +212,41 @@ class AIService:
         """
         effective = self._effective_or_raise()
         client = self._client(effective)
+        cancel = threading.Event()
 
         def chunks() -> Iterator[str]:
             # The loop only exits early on a provider error; the initial value
             # keeps the final mapping typed without an unreachable assert.
             last_error: AIError = AIResponseError("AI provider returned an empty stream")
             for attempt in range(AI_STREAM_EMPTY_RETRIES + 1):
+                if cancel.is_set():
+                    return
                 emitted = False
                 try:
                     for chunk in client.stream(messages, system_prompt=system_prompt):
+                        if cancel.is_set():
+                            return
                         emitted = True
                         yield chunk
                     return
                 except AIError as exc:
                     last_error = exc
                     retryable = emitted is False and _is_empty_stream_error(exc)
-                    if not retryable or attempt == AI_STREAM_EMPTY_RETRIES:
+                    if not retryable or attempt == AI_STREAM_EMPTY_RETRIES or cancel.is_set():
                         break
                     log.info(
                         "AI stream returned no content; retrying (%s/%s)",
                         attempt + 1,
                         AI_STREAM_EMPTY_RETRIES,
                     )
-                    time.sleep(AI_STREAM_RETRY_DELAY_SECONDS)
+                    if cancel.wait(AI_STREAM_RETRY_DELAY_SECONDS):
+                        return
+            if cancel.is_set():
+                return
             log.warning("AI streaming failed: %s", last_error)
             raise AIProviderError(_provider_message(last_error)) from last_error
 
-        return AIStream(model=effective.model_id, chunks=chunks())
+        return AIStream(model=effective.model_id, chunks=chunks(), cancel=cancel)
 
     def test_connection(self, prompt: str) -> dict[str, object]:
         started = time.perf_counter()

@@ -689,7 +689,8 @@ export const api = {
   /** Sale/purchase totals, daily trend, and category shares for one window. */
   dashboardActivity(
     period: CardexPeriodKey,
-    range?: { from: string; to: string }
+    range?: { from: string; to: string },
+    signal?: AbortSignal
   ) {
     const params = new URLSearchParams({ period })
     if (period === "custom" && range) {
@@ -697,12 +698,18 @@ export const api = {
       params.set("to_date", range.to)
     }
     return request<DashboardActivity>(
-      `/api/v1/dashboard/activity?${params.toString()}`
+      `/api/v1/dashboard/activity?${params.toString()}`,
+      { signal }
     )
   },
   /** Sales or purchase report for one window, filter, and view. */
-  report(kind: ReportKind, filters: ReportFilters = {}) {
-    return request<ReportOut>(`/api/v1/reports/${kind}${reportQuery(filters)}`)
+  report(kind: ReportKind, filters: ReportFilters = {}, signal?: AbortSignal) {
+    return request<ReportOut>(
+      `/api/v1/reports/${kind}${reportQuery(filters)}`,
+      {
+        signal,
+      }
+    )
   },
   /** Excel download URL — pass to `downloadFile`; never to `request`. */
   reportExportUrl(kind: ReportKind, filters: ReportFilters = {}) {
@@ -728,7 +735,8 @@ export const api = {
   productCardex(
     productId: number,
     period: CardexPeriodKey,
-    range?: { from: string; to: string }
+    range?: { from: string; to: string },
+    signal?: AbortSignal
   ) {
     const params = new URLSearchParams({ period })
     if (period === "custom" && range) {
@@ -736,7 +744,8 @@ export const api = {
       params.set("to_date", range.to)
     }
     return request<ProductCardex>(
-      `/api/v1/products/${productId}/cardex?${params.toString()}`
+      `/api/v1/products/${productId}/cardex?${params.toString()}`,
+      { signal }
     )
   },
   updateParsinaConnection(payload: ParsinaConnectionUpdate) {

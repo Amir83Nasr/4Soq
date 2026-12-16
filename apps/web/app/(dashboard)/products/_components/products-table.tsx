@@ -1,4 +1,4 @@
-import { memo } from "react"
+import { memo, useCallback, useMemo } from "react"
 import {
   Table,
   TableBody,
@@ -286,25 +286,26 @@ export const ProductsTable = memo(function ProductsTable(props: TableProps) {
   const shown = new Set(visibleColumns)
   const columnCount = visibleColumns.length
   const marketLabel = STORE_MARKET_LABELS[market]
-  const entries = buildRowEntries(page?.items ?? [])
+  const entries = useMemo(
+    () => buildRowEntries(page?.items ?? []),
+    [page?.items]
+  )
+  const keyAt = useCallback((i: number) => entries[i]?.key ?? i, [entries])
   // Windowed rendering (hooks before the early returns below): in "show all"
   // mode the whole catalog would otherwise stay mounted and every sidebar
   // toggle / theme flip would reflow thousands of rows.
-  const { bodyRef, observeRow, win } = useWindowedRows(
-    entries.length,
-    (i) => entries[i]?.key ?? i
-  )
+  const { bodyRef, observeRow, win } = useWindowedRows(entries.length, keyAt)
   if (!page) return <ProductTableSkeleton columns={visibleColumns} />
   if (page.items.length === 0) {
     return (
       <EmptyState
         title={
-          hasFilters ? "محصولی با این فیلترها یافت نشد" : "محصولی ثبت نشده است"
+          hasFilters ? "محصولی با این فیلتر‌ها یافت نشد" : "محصولی ثبت نشده است"
         }
         hint={
           hasFilters
-            ? "فیلترها را تغییر دهید یا پاک کنید."
-            : "اولین محصول را از طریق API اضافه کنید."
+            ? "فیلتر‌ها را تغییر دهید یا پاک کنید."
+            : "پس از همگام‌سازی کالا‌ها، محصولات اینجا نمایش داده می‌شوند."
         }
         icon={<PackageSearch className="size-10 text-muted-foreground" />}
       />
@@ -391,7 +392,7 @@ export const ProductsTable = memo(function ProductsTable(props: TableProps) {
                 aria-label={`باز کردن جزئیات ${item.name}`}
                 ref={observeRow(entryIndex)}
                 className={cn(
-                  "cursor-pointer",
+                  "cursor-pointer focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
                   item.pinned && PINNED_ROW_CLASS
                 )}
                 onClick={() => onSelect(item)}

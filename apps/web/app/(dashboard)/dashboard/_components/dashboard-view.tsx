@@ -81,23 +81,26 @@ export function DashboardView() {
         err instanceof ApiRequestError ? err.message : GENERIC_ERROR_MESSAGE
       )
     }
-    api
-      .settings()
-      .catch(() => null)
-      .then(async (settings) => {
+    // Settings and sync statuses load in parallel with the summary. The
+    // summary uses the default threshold first and refetches only when the
+    // stored low-stock threshold differs, avoiding a serial first RTT.
+    Promise.all([
+      api.settings().catch(() => null),
+      api.dashboardSummary(DEFAULT_LOW_STOCK_THRESHOLD),
+      api.parsinaStatus().catch(() => null),
+      api.competitorStatus().catch(() => null),
+    ])
+      .then(async ([settings, initialSummary, parsinaData, competitorData]) => {
         const next =
           settings && Number.isFinite(settings.low_stock_threshold)
             ? Math.max(0, Math.floor(settings.low_stock_threshold))
             : DEFAULT_LOW_STOCK_THRESHOLD
-        if (!cancelled) setThreshold(next)
-        // One aggregated fetch (overview + catalog) plus the two sync
-        // statuses in parallel — the summary short-circuits gaps/catalog
-        // work when the catalog is empty.
-        const [summary, parsinaData, competitorData] = await Promise.all([
-          api.dashboardSummary(next),
-          api.parsinaStatus().catch(() => null),
-          api.competitorStatus().catch(() => null),
-        ])
+        if (cancelled) return
+        setThreshold(next)
+        const summary =
+          next === DEFAULT_LOW_STOCK_THRESHOLD
+            ? initialSummary
+            : await api.dashboardSummary(next)
         if (cancelled) return
         setOverview(summary.overview)
         // Sync health degrades gracefully — a failed status read hides
@@ -136,7 +139,7 @@ export function DashboardView() {
       ) : overview.total === 0 ? (
         <EmptyState
           title="کالایی ثبت نشده است"
-          hint="پس از همگام‌سازی با پارسبنا، آمار موجودی در این بخش نمایش داده می‌شود."
+          hint="پس از همگام‌سازی با پارسینا، آمار موجودی در این بخش نمایش داده می‌شود."
           action={
             <Link
               href="/products"
@@ -153,7 +156,7 @@ export function DashboardView() {
         <Tabs defaultValue="activity">
           <TabsList aria-label="بخش‌های داشبورد">
             <TabsTrigger value="activity">خرید و فروش</TabsTrigger>
-            <TabsTrigger value="store">وضعیت کالاها</TabsTrigger>
+            <TabsTrigger value="store">وضعیت کالا‌ها</TabsTrigger>
           </TabsList>
           <TabsContent value="activity" className="pt-2">
             <DashboardActivitySection

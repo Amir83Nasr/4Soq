@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.core.database import Base, get_engine, reset_engine
 from app.core.rate_limit import reset_rate_limits
 from app.core.security import hash_password
+from app.integrations.parsina import reset_shared_clients
 from app.main import create_app
 from app.models import Admin
 
@@ -93,6 +94,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     config.get_settings.cache_clear()
     reset_engine()
     reset_rate_limits()
+    reset_shared_clients()
     engine = get_engine()
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
@@ -108,4 +110,5 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         s.commit()
     with TestClient(create_app()) as c:
         yield c
+    reset_shared_clients()
     config.get_settings.cache_clear()

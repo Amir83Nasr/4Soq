@@ -34,7 +34,7 @@ import { TOP_GROUPS, isTopGroup } from "@/lib/top-groups"
 const SORT_LABELS: Record<ProductSort, string> = {
   category: "تفکیک دسته‌بندی",
   alphabetical: "حروف الفبا",
-  newest: "جدیدترین",
+  newest: "جدید‌ترین",
   cheapest: "ارزان‌ترین",
   most_expensive: "گران‌ترین",
 }
@@ -142,7 +142,7 @@ export function ProductsToolbar(props: ToolbarProps) {
             <SelectLabel>مرتب‌سازی</SelectLabel>
             <SelectItem value="category">تفکیک دسته‌بندی</SelectItem>
             <SelectItem value="alphabetical">حروف الفبا</SelectItem>
-            <SelectItem value="newest">جدیدترین</SelectItem>
+            <SelectItem value="newest">جدید‌ترین</SelectItem>
             <SelectItem value="cheapest">ارزان‌ترین</SelectItem>
             <SelectItem value="most_expensive">گران‌ترین</SelectItem>
           </SelectGroup>
@@ -219,8 +219,8 @@ export function ProductsToolbar(props: ToolbarProps) {
                 aria-pressed={priceAlert}
                 aria-label={
                   priceAlert
-                    ? "نمایش فقط کالاهای دارای اختلاف قیمت رقیب"
-                    : "نمایش کالاهای دارای اختلاف قیمت رقیب"
+                    ? "نمایش فقط کالا‌های دارای اختلاف قیمت رقیب"
+                    : "نمایش کالا‌های دارای اختلاف قیمت رقیب"
                 }
                 onClick={() => onPriceAlertChange(!priceAlert)}
                 className={cn(
@@ -236,7 +236,7 @@ export function ProductsToolbar(props: ToolbarProps) {
             }
           />
           <TooltipContent side="top">
-            فقط کالاهایی که اختلاف قیمت‌شان با رقیب به حد هشدار می‌رسد (پیش‌فرض ۱۰٪)
+            فقط کالا‌هایی که اختلاف قیمت‌شان با رقیب به حد هشدار می‌رسد (پیش‌فرض ۱۰٪)
           </TooltipContent>
         </Tooltip>
       </div>
@@ -268,12 +268,12 @@ export function ProductsToolbar(props: ToolbarProps) {
       </div>
       {hasFilters ? (
         <Button
-          variant="destructive"
+          variant="outline"
           size="sm"
           onClick={onClear}
           className="max-md:hidden"
         >
-          پاک‌سازی فیلترها
+          پاک‌سازی فیلتر‌ها
         </Button>
       ) : null}
     </DataTableToolbar>

@@ -11,5 +11,5 @@ export const iranYekanX = localFont({
   ],
   variable: "--font-sans",
   display: "swap",
-  preload: true,
+  preload: false,
 })

@@ -5,9 +5,10 @@ The API key is write-only: `AISettingsOut` only reports whether one is stored.
 
 from datetime import UTC, datetime
 from typing import Literal
-from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.core.ai_endpoint import validate_ai_base_url
 
 AI_ANALYSIS_PROMPT_MAX_LENGTH = 20_000
 
@@ -54,7 +55,10 @@ class AISettingsIn(BaseModel):
     api_key: str | None = Field(
         default=None,
         max_length=512,
-        description="Write-only API key. Empty or omitted keeps the stored key.",
+        description=(
+            "Write-only API key. Empty or omitted keeps the stored key unless "
+            "the base URL changes, in which case the stored key is cleared."
+        ),
         json_schema_extra={"writeOnly": True},
     )
     model_id: str | None = Field(
@@ -83,13 +87,7 @@ class AISettingsIn(BaseModel):
     def validate_base_url(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        text = value.strip().rstrip("/")
-        if not text:
-            return ""
-        parsed = urlsplit(text)
-        if parsed.scheme not in ("http", "https") or not parsed.netloc:
-            raise ValueError("آدرس پایه باید یک URL معتبر با http یا https باشد")
-        return text
+        return validate_ai_base_url(value)
 
     @field_validator("api_key")
     @classmethod

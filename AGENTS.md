@@ -53,6 +53,9 @@ This file is the single source of agent rules. Other documents:
 | Analysis reports (049)   | [Persisted dashboard and report AI analyses](docs/adr/049-persisted-dashboard-and-report-ai-analysis.md) (one last-complete report per dashboard or filtered-report context; modal loads it with creation time and regenerates on demand)                                                                                                                              |
 | Analysis depth (050)     | [Richer AI analysis contexts and per-feature prompts](docs/adr/050-richer-ai-analysis-contexts.md) (60-day product cardex comparison, report trend/comparison/breakdown, dashboard window selection and stock alerts, shared structured prompts)                                                                                                                       |
 | Analysis history (051)   | [Named AI analysis history for dashboard and reports](docs/adr/051-named-analysis-history.md) (append-only named snapshots per section; save from the modal with a period-default name; history tab with reopen and copy)                                                                                                                                              |
+| Security hardening (052) | [Owner-only AI settings and backend security hardening](docs/adr/052-owner-only-ai-settings-and-backend-hardening.md) (AI settings/test owner-only; base URL change clears key; login body cap, rate-limit bounds, stream limits, Origin required, backup verify)                                                                                                      |
+| Performance (053)        | [Backend and frontend performance optimizations](docs/adr/053-backend-and-frontend-performance-optimizations.md) (shared Parsina client/cache, parallel invoice details, page size 100, trigram index, competitor lookup, dynamic frontend imports)                                                                                                                    |
+| UI feedback & a11y (054) | [UI error states, delete confirmations, and perceived speed](docs/adr/054-ui-ux-error-states-and-perceived-speed.md) (settings load-error retry, inline delete confirms, refreshing indicators, loading skeletons, ZWNJ/Toman copy fixes, motion cleanup)                                                                                                              |
 
 ## 1. Repository map
 
@@ -231,14 +234,15 @@ This is an admin panel with password login.
 - Use opaque server-managed sessions (only a SHA-256 hash is stored) in an HttpOnly cookie: `Secure`
   in production, `SameSite=Lax`, `Path=/`, rotated on every login so older cookies stop working.
 - Roles: `owner` (env-managed via `OWNER_*`), `admin` (shop data plus viewer management), `viewer`
-  (read-only). Reads use `require_user`; all writes plus `/users*`, `/settings*`, `/ai/settings`,
-  `/ai/test`, product-analysis generation, and report deletion use `require_admin`; the saved
-  report `GET` uses `require_user`; `/ai/stream` is owner-only; viewers get `403 forbidden` on
-  writes. The owner cannot be deleted and the last management account cannot be removed.
+  (read-only). Reads use `require_user`; all writes plus `/users*`, `/settings*`, product-analysis
+  generation, and report deletion use `require_admin`; `/ai/settings`, `/ai/test`, and `/ai/stream`
+  are owner-only (the AI settings page is owner-only too); the saved report `GET` uses
+  `require_user`; viewers get `403 forbidden` on writes. The owner cannot be deleted and the last
+  management account cannot be removed.
 - Rate-limit login to 10/min per IP and username. No auth tokens in `localStorage`/`sessionStorage`;
   never log passwords, session IDs, API keys, secrets, or Authorization headers.
-- With `SESSION_SAMESITE=none` (split frontend/API hosts, e.g. Staging), state-changing requests are
-  additionally restricted to the `CORS_ORIGINS` allowlist by an Origin check; keep that list exact.
+- With `SESSION_SAMESITE=none` (split frontend/API hosts, e.g. Staging), state-changing requests
+  require an allowlisted `Origin` header (missing Origins are rejected); keep the allowlist exact.
 - Never commit secrets. Only per-app `.env.example` files (`apps/api/`, `apps/web/`) are tracked;
   `.dockerignore` excludes `.env*` from images. Keep secrets and `DATABASE_URL` per environment;
   never load Production data into non-production automatically. Dev-only defaults are fine;

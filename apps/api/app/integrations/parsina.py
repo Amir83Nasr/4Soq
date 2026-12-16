@@ -15,12 +15,16 @@ Every envelope: {isSuccess, statusCode, message, data, total}.
 
 from __future__ import annotations
 
+import copy
 import logging
 import re
 import socket
 import ssl
 import threading
 import time
+from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, cast
@@ -41,6 +45,12 @@ TRANSIENT_REQUEST_BACKOFF_SECONDS = 0.5
 # The live export saves this endpoint as `/BaseInfo/UnitCount`; older Parsina
 # builds answer `/UnitCount/BaseInfo`. Both return the same Id/Title envelope.
 UNIT_PATHS = ("/BaseInfo/UnitCount", "/UnitCount/BaseInfo")
+# Shared production client cache: reports/cardex/dashboard re-read the same
+# invoice lists and details across filters, tabs, and analyses. Fresh data
+# older than this window is discarded; sync paths keep their own clients.
+SHARED_CACHE_TTL_SECONDS = 30.0
+SHARED_CACHE_MAX_ENTRIES = 512
+DETAIL_FETCH_WORKERS = 8
 
 
 class ParsinaError(Exception):
@@ -302,6 +312,7 @@ class ParsinaClient:
         settings: ParsinaSettings,
         *,
         transport: httpx.BaseTransport | None = None,
+        cache_ttl_seconds: float = 0.0,
     ) -> None:
         if not settings.is_configured:
             raise ParsinaAuthError("اتصال پارسینا تنظیم نشده است")
@@ -322,8 +333,13 @@ class ParsinaClient:
         self._lock = threading.Lock()
         self._token: str | None = None
         self._token_expires_at = 0.0
+        self._cache_ttl = cache_ttl_seconds
+        self._cache: dict[tuple[str, str, tuple[tuple[str, Any], ...]], tuple[float, Any]] = {}
+        self._cache_lock = threading.Lock()
 
     def close(self) -> None:
+        with self._cache_lock:
+            self._cache.clear()
         self._http.close()
 
     def __enter__(self) -> ParsinaClient:
@@ -377,6 +393,20 @@ class ParsinaClient:
         _network_attempt: int = 1,
     ) -> Any:
         headers = {"Accept": "application/json"}
+        cache_key: tuple[str, str, tuple[tuple[str, Any], ...]] | None = None
+        if self._cache_ttl > 0 and method == "GET":
+            cache_key = (
+                method,
+                path,
+                tuple(sorted((str(k), v) for k, v in (params or {}).items())),
+            )
+            with self._cache_lock:
+                cached = self._cache.get(cache_key)
+                if cached is not None:
+                    expires_at, payload = cached
+                    if time.monotonic() < expires_at:
+                        return copy.deepcopy(payload)
+                    del self._cache[cache_key]
         if auth:
             headers["Authorization"] = f"Bearer {self._token_or_refresh()}"
         try:
@@ -434,6 +464,14 @@ class ParsinaClient:
                 f"خطای پارسینا (HTTP {response.status_code}): "
                 f"{envelope.get('message') or 'بدون پیام'}"
             )
+        if cache_key is not None:
+            with self._cache_lock:
+                if len(self._cache) >= SHARED_CACHE_MAX_ENTRIES:
+                    self._cache.clear()
+                self._cache[cache_key] = (
+                    time.monotonic() + self._cache_ttl,
+                    copy.deepcopy(envelope),
+                )
         return envelope
 
     @staticmethod
@@ -544,3 +582,105 @@ class ParsinaClient:
         """Raw `/BaseInfo/SaleTypes` rows (id, code, title)."""
         body = self._request("GET", "/BaseInfo/SaleTypes")
         return sale_type_rows(self._data_list(body))
+
+
+# ── SHARED CLIENT + BATCHED DETAILS ──────────────────────────
+
+_SHARED_CLIENTS: dict[tuple[object, ...], ParsinaClient] = {}
+_SHARED_CLIENTS_LOCK = threading.Lock()
+
+
+def _shared_key(settings: ParsinaSettings) -> tuple[object, ...]:
+    return (
+        settings.parsina_base_url.strip(),
+        settings.parsina_username,
+        settings.parsina_password,
+        settings.parsina_org_id,
+        settings.parsina_year,
+        settings.parsina_ware_id,
+        settings.parsina_sale_type_id,
+        settings.parsina_timeout_seconds,
+    )
+
+
+# Keep the pool tiny: credentials/endpoint changes replace entries.
+_SHARED_CLIENTS_MAX = 8
+
+
+def get_shared_client(settings: ParsinaSettings) -> ParsinaClient:
+    """Process-wide client for read-only report paths (keep-alive + token)."""
+    key = _shared_key(settings)
+    stale: list[ParsinaClient] = []
+    with _SHARED_CLIENTS_LOCK:
+        client = _SHARED_CLIENTS.get(key)
+        if client is not None:
+            return client
+        # A settings change (base URL/password/org/year) replaces the old client
+        # for this endpoint/username instead of leaking it for the process life.
+        replaced = [
+            existing_key
+            for existing_key in _SHARED_CLIENTS
+            if existing_key != key and existing_key[:2] == key[:2]
+        ]
+        for existing_key in replaced:
+            stale.append(_SHARED_CLIENTS.pop(existing_key))
+        while len(_SHARED_CLIENTS) >= _SHARED_CLIENTS_MAX:
+            oldest_key = next(iter(_SHARED_CLIENTS))
+            stale.append(_SHARED_CLIENTS.pop(oldest_key))
+        client = ParsinaClient(settings, cache_ttl_seconds=SHARED_CACHE_TTL_SECONDS)
+        _SHARED_CLIENTS[key] = client
+    for old in stale:
+        old.close()
+    return client
+
+
+def reset_shared_clients() -> None:
+    """Test hook — closes and forgets shared production clients."""
+    with _SHARED_CLIENTS_LOCK:
+        clients = list(_SHARED_CLIENTS.values())
+        _SHARED_CLIENTS.clear()
+    for client in clients:
+        client.close()
+
+
+@contextmanager
+def parsina_client(
+    settings: ParsinaSettings,
+    *,
+    transport: httpx.BaseTransport | None = None,
+) -> Generator[ParsinaClient, None, None]:
+    """Yield a reusable shared client, or a disposable one for injected transports."""
+    if transport is not None:
+        with ParsinaClient(settings, transport=transport) as client:
+            yield client
+        return
+    yield get_shared_client(settings)
+
+
+def invoice_details_many(
+    client: ParsinaClient,
+    *,
+    kind: str,
+    invoice_ids: list[int | None],
+    max_workers: int = DETAIL_FETCH_WORKERS,
+) -> list[list[dict[str, Any]] | None]:
+    """Fetch invoice details concurrently, preserving caller order.
+
+    Failed or id-less rows return ``None`` so callers keep their existing
+    partial-result behavior. Concurrency is bounded to protect the upstream.
+    """
+    if not invoice_ids:
+        return []
+
+    def load(invoice_id: int | None) -> list[dict[str, Any]] | None:
+        if invoice_id is None:
+            return None
+        try:
+            return client.invoice_details(kind=kind, invoice_id=invoice_id)
+        except ParsinaError:
+            log.warning("parsina %s invoice %s details unavailable", kind, invoice_id)
+            return None
+
+    workers = max(1, min(max_workers, len(invoice_ids)))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="parsina-details") as pool:
+        return list(pool.map(load, invoice_ids))

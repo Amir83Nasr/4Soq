@@ -1,11 +1,12 @@
-"""AI handlers — management settings, connection test, and product analysis.
+"""AI handlers — owner-managed settings, connection test, and product analysis.
 
-An `owner` or `admin` enters the OpenAI-compatible endpoint, model, and API
-key from the panel; one model serves every AI feature, and each analysis supplies
+Only the `owner` enters the OpenAI-compatible endpoint, model, and API key
+from the panel; one model serves every AI feature, and each analysis supplies
 its own server-built system prompt. The
 key is write-only: it is accepted by PUT and never returned; only `api_key_set`
-leaves the API. Management accounts generate and delete product analysis; every
-signed-in account can read the saved report.
+leaves the API. Changing the base URL without a new key clears the stored key.
+Management accounts generate and delete product analysis; every signed-in
+account can read the saved report.
 
 Product, dashboard, and report analyses are assembled server-side from bounded
 data; the client names the product id or the page filters, never a prompt. The
@@ -18,7 +19,7 @@ import logging
 import queue
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -84,6 +85,9 @@ router = APIRouter(prefix="/ai", tags=["AI"], responses={401: UNAUTHORIZED})
 # Proxies (the Next.js rewrite included) close an idle response after ~30s, so
 # the stream sends a comment frame while the provider has nothing to say.
 SSE_HEARTBEAT_SECONDS = 10.0
+# Bounded queue: a slow client or stalled provider cannot grow memory without
+# limit, and the producer stops once the consumer is gone.
+STREAM_QUEUE_MAXSIZE = 64
 GENERIC_STREAM_ERROR = "سرویس هوش مصنوعی پاسخ معتبری نداد؛ دوباره تلاش کنید."
 log = logging.getLogger("charsooq.ai")
 
@@ -97,7 +101,7 @@ def _stream_events(
     stream: AIStream,
     *,
     on_complete: Callable[[str, str], datetime | None] | None = None,
-) -> Iterator[str]:
+) -> Generator[str, None, None]:
     """Translate service chunks into delta/done/error SSE events.
 
     The provider is consumed on a worker thread so the response can emit a
@@ -107,58 +111,85 @@ def _stream_events(
     Comment frames are ignored by the browser parser.
     """
     started = time.perf_counter()
-    yield ": connected\n\n"
-
     parts: list[str] = []
-    events: queue.Queue[tuple[str, str | None]] = queue.Queue()
+    cancel = stream.cancel
+    events: queue.Queue[tuple[str, str | None]] = queue.Queue(maxsize=STREAM_QUEUE_MAXSIZE)
+
+    def put_event(kind: str, value: str | None) -> bool:
+        while not cancel.is_set():
+            try:
+                events.put((kind, value), timeout=0.25)
+                return True
+            except queue.Full:
+                continue
+        return False
 
     def produce() -> None:
         try:
             for chunk in stream.chunks:
-                events.put(("delta", chunk))
+                if cancel.is_set():
+                    return
+                if not put_event("delta", chunk):
+                    return
         except AIProviderError as exc:
-            events.put(("error", str(exc)))
+            if not cancel.is_set():
+                put_event("error", str(exc))
         except Exception:
             # Never let an unexpected provider/parsing failure cut the HTTP
             # response with no terminal frame; log it and let the UI retry.
             log.exception("AI stream failed unexpectedly")
-            events.put(("error", GENERIC_STREAM_ERROR))
+            if not cancel.is_set():
+                put_event("error", GENERIC_STREAM_ERROR)
         finally:
-            events.put(("done", None))
+            if cancel.is_set():
+                # The client went away: release the upstream provider stream so
+                # the worker stops consuming tokens.
+                close = getattr(stream.chunks, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:
+                        log.debug("AI stream close failed", exc_info=True)
+            else:
+                put_event("done", None)
 
     worker = threading.Thread(target=produce, name="ai-stream", daemon=True)
     worker.start()
 
-    while True:
-        try:
-            kind, value = events.get(timeout=SSE_HEARTBEAT_SECONDS)
-        except queue.Empty:
-            yield ": ping\n\n"
-            continue
-        if kind == "delta" and value is not None:
-            parts.append(value)
-            yield _sse("delta", {"text": value})
-            continue
-        if kind == "error":
-            yield _sse("error", {"message": value or GENERIC_STREAM_ERROR})
-            return
-        # `done` is queued last by the producer; a delta is handled above.
-        content = "".join(parts)
-        generated_at: datetime | None = None
-        if on_complete is not None and content.strip():
+    try:
+        yield ": connected\n\n"
+        while True:
             try:
-                generated_at = on_complete(content, stream.model)
-            except Exception:
-                # Saving is best-effort: the user still gets the finished text.
-                log.exception("could not persist AI report")
-        done_payload: dict[str, object] = {
-            "model": stream.model,
-            "latency_ms": int((time.perf_counter() - started) * 1000),
-        }
-        if generated_at is not None:
-            done_payload["generated_at"] = generated_at.isoformat()
-        yield _sse("done", done_payload)
-        return
+                kind, value = events.get(timeout=SSE_HEARTBEAT_SECONDS)
+            except queue.Empty:
+                yield ": ping\n\n"
+                continue
+            if kind == "delta" and value is not None:
+                parts.append(value)
+                yield _sse("delta", {"text": value})
+                continue
+            if kind == "error":
+                yield _sse("error", {"message": value or GENERIC_STREAM_ERROR})
+                return
+            # `done` is queued last by the producer; a delta is handled above.
+            content = "".join(parts)
+            generated_at: datetime | None = None
+            if on_complete is not None and content.strip():
+                try:
+                    generated_at = on_complete(content, stream.model)
+                except Exception:
+                    # Saving is best-effort: the user still gets the finished text.
+                    log.exception("could not persist AI report")
+            done_payload: dict[str, object] = {
+                "model": stream.model,
+                "latency_ms": int((time.perf_counter() - started) * 1000),
+            }
+            if generated_at is not None:
+                done_payload["generated_at"] = generated_at.isoformat()
+            yield _sse("done", done_payload)
+            return
+    finally:
+        cancel.set()
 
 
 @router.get(
@@ -172,7 +203,7 @@ def _stream_events(
     responses={403: FORBIDDEN},
 )
 def get_ai_settings(
-    _admin: Admin = Depends(require_admin),  # noqa: B008
+    _owner: Admin = Depends(require_owner),  # noqa: B008
     session: Session = Depends(get_db_readonly),  # noqa: B008
 ) -> AISettingsOut:
     return AISettingsOut.model_validate(AIService(session).get_view())
@@ -185,13 +216,14 @@ def get_ai_settings(
     description=(
         "Partial update of the AI connection and per-analysis system prompts. "
         "Omitted fields keep their value; an empty `api_key` keeps the stored key "
-        "and empty prompt fields restore the built-in defaults. Management accounts only."
+        "unless the base URL changes (which clears it), and empty prompt fields "
+        "restore the built-in defaults. Owner only."
     ),
     responses={403: FORBIDDEN, 422: VALIDATION_ERROR},
 )
 def update_ai_settings(
     payload: AISettingsIn,
-    _admin: Admin = Depends(require_admin),  # noqa: B008
+    _owner: Admin = Depends(require_owner),  # noqa: B008
     session: Session = Depends(get_db),  # noqa: B008
 ) -> AISettingsOut:
     view = AIService(session).update(
@@ -212,7 +244,7 @@ def update_ai_settings(
     description=(
         "Sends one prompt through the configured model and returns its reply. "
         "Returns `503` when the connection is not configured and `502` when the "
-        "provider rejects or cannot answer the request. Management accounts only."
+        "provider rejects or cannot answer the request. Owner only."
     ),
     responses={
         403: FORBIDDEN,
@@ -223,7 +255,7 @@ def update_ai_settings(
 )
 def test_ai_connection(
     payload: AITestIn,
-    _admin: Admin = Depends(require_admin),  # noqa: B008
+    _owner: Admin = Depends(require_owner),  # noqa: B008
     session: Session = Depends(get_db_readonly),  # noqa: B008
 ) -> AITestOut:
     try:
