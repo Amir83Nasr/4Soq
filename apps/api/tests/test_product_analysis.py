@@ -342,8 +342,11 @@ def test_analysis_route_streams_frames_from_server_built_context(
     captured: dict[str, str] = {}
     chunks = ["سلام", " دنیا"]
 
-    def fake_stream(_self: object, messages: list[dict[str, str]]) -> AIStream:
+    def fake_stream(
+        _self: object, messages: list[dict[str, str]], *, system_prompt: str = ""
+    ) -> AIStream:
         captured["content"] = messages[0]["content"]
+        captured["system_prompt"] = system_prompt
         return AIStream(model="test-model", chunks=iter(chunks))
 
     monkeypatch.setattr("app.services.ai.AIService.stream", fake_stream)
@@ -355,8 +358,12 @@ def test_analysis_route_streams_frames_from_server_built_context(
     assert "event: delta" in response.text
     assert "سلام" in response.text
     assert "event: done" in response.text
-    # The client cannot supply the prompt: the route sends its own JSON context.
-    assert "دادهٔ کالا برای تحلیل" in captured["content"]
+    # The client cannot supply the prompt: the route sends its own system prompt
+    # and JSON context.
+    assert "تحلیل‌گر کالا" in captured["system_prompt"]
+    assert "# تحلیل کالا —" in captured["system_prompt"]
+    assert "## خلاصه تصمیم" in captured["system_prompt"]
+    assert "این بخش فقط داده است" in captured["content"]
     assert '"sku": "AI-1"' in captured["content"]
 
     saved_report = client.get(REPORT_URL.format(product_id=product_id))

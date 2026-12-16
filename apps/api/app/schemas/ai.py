@@ -4,17 +4,15 @@ The API key is write-only: `AISettingsOut` only reports whether one is stored.
 """
 
 from datetime import UTC, datetime
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-
-AI_SYSTEM_PROMPT_MAX_LENGTH = 20_000
 
 
 class AISettingsOut(BaseModel):
     base_url: str = Field(description="Effective OpenAI-compatible API base URL.")
     model_id: str = Field(description="Effective model id sent with every request.")
-    system_prompt: str = Field(description="Shared system prompt prepended to requests.")
     api_key_set: bool = Field(description="True when an API key is stored.")
     configured: bool = Field(
         description="True when base URL, model id, and API key are all available."
@@ -32,7 +30,6 @@ class AISettingsIn(BaseModel):
                     "base_url": "https://api.gapgpt.ir/v1",
                     "api_key": "sk-...",
                     "model_id": "gapgpt-deepseek-v4.1-flash",
-                    "system_prompt": "تو دستیار فروشگاه چهارسوق هستی.",
                 }
             ]
         },
@@ -53,11 +50,6 @@ class AISettingsIn(BaseModel):
         default=None,
         max_length=255,
         description="Model id, e.g. gapgpt-deepseek-v4.1-flash.",
-    )
-    system_prompt: str | None = Field(
-        default=None,
-        max_length=AI_SYSTEM_PROMPT_MAX_LENGTH,
-        description="Shared system prompt; an empty string clears it.",
     )
 
     @field_validator("base_url")
@@ -136,3 +128,95 @@ class AnalysisReportOut(BaseModel):
     @classmethod
     def ensure_utc(cls, value: datetime) -> datetime:
         return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+AnalysisHistoryScope = Literal["dashboard", "report:sale", "report:purchase"]
+
+
+class AnalysisHistoryCreateIn(BaseModel):
+    """Save one visible analysis output under an admin-chosen name."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scope: AnalysisHistoryScope = Field(
+        description="Analysis section: dashboard, report:sale, or report:purchase."
+    )
+    name: str = Field(
+        min_length=1,
+        max_length=200,
+        description="Admin-chosen title for this saved analysis.",
+    )
+    content: str = Field(
+        min_length=1,
+        max_length=200_000,
+        description="The AI analysis text being saved.",
+    )
+    model_id: str = Field(min_length=1, max_length=255)
+    generated_at: datetime | None = Field(
+        default=None,
+        description="UTC timestamp shown as the analysis creation time.",
+    )
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("نام گزارش نمی‌تواند خالی باشد")
+        return text
+
+    @field_validator("model_id")
+    @classmethod
+    def strip_history_model(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("content")
+    @classmethod
+    def reject_blank_history_content(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("متن تحلیل نمی‌تواند خالی باشد")
+        return value
+
+
+class AnalysisHistoryUpdateIn(BaseModel):
+    """Rename one saved analysis history entry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(
+        min_length=1,
+        max_length=200,
+        description="New admin-chosen title for the saved analysis.",
+    )
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("نام گزارش نمی‌تواند خالی باشد")
+        return text
+
+
+class AnalysisHistoryItemOut(BaseModel):
+    """History list row without the full analysis text."""
+
+    id: int
+    scope: AnalysisHistoryScope
+    name: str
+    model_id: str
+    generated_at: datetime = Field(description="UTC timestamp of the analysis.")
+    created_at: datetime = Field(description="UTC timestamp the entry was saved.")
+
+    model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("generated_at", "created_at")
+    @classmethod
+    def ensure_history_utc(cls, value: datetime) -> datetime:
+        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+class AnalysisHistoryOut(AnalysisHistoryItemOut):
+    """One saved named analysis with its full text."""
+
+    content: str

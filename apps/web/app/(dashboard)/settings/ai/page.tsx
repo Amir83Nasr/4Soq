@@ -17,7 +17,7 @@ export default async function AISettingsPage() {
     <SettingsSection
       icon={Sparkles}
       title="اتصال به سرویس هوش مصنوعی"
-      description="آدرس پایه، کلید API، شناسه مدل و دستور سیستمی مشترک"
+      description="آدرس پایه، کلید API و شناسه مدل"
     >
       <AISettingsForm />
     </SettingsSection>

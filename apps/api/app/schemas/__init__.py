@@ -5,6 +5,11 @@ from app.schemas.ai import (
     AISettingsOut,
     AITestIn,
     AITestOut,
+    AnalysisHistoryCreateIn,
+    AnalysisHistoryItemOut,
+    AnalysisHistoryOut,
+    AnalysisHistoryScope,
+    AnalysisHistoryUpdateIn,
     AnalysisReportOut,
     ProductAnalysisReportOut,
 )
@@ -70,6 +75,11 @@ from app.schemas.users import AssignableRole, UserCreateIn, UserOut, UserRole
 __all__ = [
     "AISettingsIn",
     "AISettingsOut",
+    "AnalysisHistoryCreateIn",
+    "AnalysisHistoryItemOut",
+    "AnalysisHistoryOut",
+    "AnalysisHistoryScope",
+    "AnalysisHistoryUpdateIn",
     "AnalysisReportOut",
     "ActivityCategoryOut",
     "ActivityPointOut",

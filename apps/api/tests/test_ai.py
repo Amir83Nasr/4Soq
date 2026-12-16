@@ -254,7 +254,6 @@ def test_ai_settings_defaults(client: TestClient) -> None:
     assert r.json() == {
         "base_url": DEFAULT_BASE_URL,
         "model_id": DEFAULT_MODEL_ID,
-        "system_prompt": "",
         "api_key_set": False,
         "configured": False,
     }
@@ -268,14 +267,13 @@ def test_ai_settings_update_never_returns_the_key(client: TestClient) -> None:
             "base_url": "https://ai.example/v1/",
             "api_key": "sk-owner-secret",
             "model_id": "own-model",
-            "system_prompt": "تو دستیار چهارسوق هستی.",
         },
     )
     assert r.status_code == 200, r.text
     data = r.json()
     assert data["base_url"] == "https://ai.example/v1"
     assert data["model_id"] == "own-model"
-    assert data["system_prompt"] == "تو دستیار چهارسوق هستی."
+    assert "system_prompt" not in data
     assert data["api_key_set"] is True
     assert data["configured"] is True
     assert "api_key" not in data
@@ -286,11 +284,10 @@ def test_ai_settings_update_never_returns_the_key(client: TestClient) -> None:
     assert fetched.json()["api_key_set"] is True
     assert "sk-owner-secret" not in fetched.text
 
-    # An empty key keeps the stored one; an empty prompt clears only the prompt.
-    kept = client.put(SETTINGS_URL, json={"api_key": "", "system_prompt": ""})
+    # An empty key keeps the stored one.
+    kept = client.put(SETTINGS_URL, json={"api_key": ""})
     assert kept.status_code == 200, kept.text
     assert kept.json()["api_key_set"] is True
-    assert kept.json()["system_prompt"] == ""
     assert kept.json()["configured"] is True
 
 
@@ -318,7 +315,6 @@ def test_ai_settings_reject_invalid_values(client: TestClient) -> None:
     login_owner(client)
     assert client.put(SETTINGS_URL, json={"base_url": "not-a-url"}).status_code == 422
     assert client.put(SETTINGS_URL, json={"base_url": "ftp://ai.test/v1"}).status_code == 422
-    assert client.put(SETTINGS_URL, json={"system_prompt": "x" * 20_001}).status_code == 422
 
 
 # ── Connection test ─────────────────────────────────────────
@@ -338,9 +334,7 @@ def test_ai_test_rejects_blank_prompt(client: TestClient) -> None:
     assert client.post(TEST_URL, json={}).status_code == 422
 
 
-def test_ai_test_returns_model_reply_and_uses_the_system_prompt(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ai_test_returns_model_reply(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     login_owner(client)
     client.put(
         SETTINGS_URL,
@@ -348,7 +342,6 @@ def test_ai_test_returns_model_reply_and_uses_the_system_prompt(
             "base_url": "https://ai.example/v1",
             "api_key": "sk-test",
             "model_id": "test-model",
-            "system_prompt": "فقط فارسی پاسخ بده.",
         },
     )
     captured: dict[str, Any] = {}
@@ -370,7 +363,7 @@ def test_ai_test_returns_model_reply_and_uses_the_system_prompt(
     assert r.json()["reply"] == "سلام، آماده‌ام."
     assert r.json()["model"] == "test-model"
     assert r.json()["latency_ms"] >= 0
-    assert captured["system_prompt"] == "فقط فارسی پاسخ بده."
+    assert captured["system_prompt"] == ""
     assert captured["messages"] == [{"role": "user", "content": "سلام"}]
 
 
@@ -425,7 +418,6 @@ def test_ai_stream_emits_delta_and_done_events(
             "base_url": "https://ai.example/v1",
             "api_key": "sk-test",
             "model_id": "test-model",
-            "system_prompt": "فقط فارسی پاسخ بده.",
         },
     )
     captured: dict[str, Any] = {}
@@ -452,7 +444,7 @@ def test_ai_stream_emits_delta_and_done_events(
     assert "event: done" in r.text
     assert '"model": "test-model"' in r.text
     assert '"latency_ms"' in r.text
-    assert captured["system_prompt"] == "فقط فارسی پاسخ بده."
+    assert captured["system_prompt"] == ""
     assert captured["messages"] == [{"role": "user", "content": "سلام"}]
 
 

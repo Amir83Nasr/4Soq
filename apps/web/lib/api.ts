@@ -17,6 +17,10 @@ import type {
   AISettingsUpdate,
   AIStreamDone,
   AITestResult,
+  AnalysisHistoryCreate,
+  AnalysisHistoryEntry,
+  AnalysisHistoryItem,
+  AnalysisHistoryScope,
   AnalysisReport,
   ApiError,
   BackupRecord,
@@ -419,10 +423,65 @@ export const api = {
       `/api/v1/ai/dashboard/analysis/report${query ? `?${query}` : ""}`
     )
   },
+  deleteDashboardAnalysisReport(window?: {
+    period?: CardexPeriodKey
+    from_date?: string
+    to_date?: string
+  }) {
+    const params = new URLSearchParams()
+    if (window?.period) params.set("period", window.period)
+    if (window?.period === "custom" && window.from_date && window.to_date) {
+      params.set("from_date", window.from_date)
+      params.set("to_date", window.to_date)
+    }
+    const query = params.toString()
+    return request<void>(
+      `/api/v1/ai/dashboard/analysis/report${query ? `?${query}` : ""}`,
+      { method: "DELETE" }
+    )
+  },
   reportAnalysisReport(kind: ReportKind, filters: ReportFilters = {}) {
     return request<AnalysisReport>(
       `/api/v1/ai/reports/${kind}/analysis/report${reportQuery(filters)}`
     )
+  },
+  deleteReportAnalysisReport(kind: ReportKind, filters: ReportFilters = {}) {
+    return request<void>(
+      `/api/v1/ai/reports/${kind}/analysis/report${reportQuery(filters)}`,
+      { method: "DELETE" }
+    )
+  },
+  /** Named analysis history for one section, newest first. */
+  analysisHistory(scope: AnalysisHistoryScope) {
+    const params = new URLSearchParams({ scope })
+    return request<AnalysisHistoryItem[]>(
+      `/api/v1/ai/analysis/history?${params.toString()}`
+    )
+  },
+  analysisHistoryEntry(entryId: number) {
+    return request<AnalysisHistoryEntry>(
+      `/api/v1/ai/analysis/history/${entryId}`
+    )
+  },
+  saveAnalysisHistory(payload: AnalysisHistoryCreate) {
+    return request<AnalysisHistoryEntry>("/api/v1/ai/analysis/history", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    })
+  },
+  renameAnalysisHistory(entryId: number, name: string) {
+    return request<AnalysisHistoryEntry>(
+      `/api/v1/ai/analysis/history/${entryId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ name }),
+      }
+    )
+  },
+  deleteAnalysisHistory(entryId: number) {
+    return request<void>(`/api/v1/ai/analysis/history/${entryId}`, {
+      method: "DELETE",
+    })
   },
   productAnalysisReport(productId: number) {
     return request<ProductAnalysisReport>(

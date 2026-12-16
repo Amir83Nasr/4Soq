@@ -459,9 +459,8 @@ def build_analysis_payload(
         notes.append("در دورهٔ ۳۰ روزهٔ قبل فروشی ثبت نشده است؛ درصد تغییر قابل محاسبه نیست.")
     if app_env == "development" or get_settings().resolved_fixture_dir is not None:
         notes.append("داده فروش شبیه‌سازی‌شده است و ممکن است نمایشی باشد.")
-    notes.append("میانگین فروش دسته در دسترس نیست.")
     if unit_cost is None:
-        notes.append("قیمت خرید ثبت نشده است؛ سرمایهٔ لازم برای خرید قابل برآورد نیست.")
+        notes.append("قیمت خرید ثبت نشده است؛ حاشیه سود و سرمایهٔ لازم برای خرید قابل برآورد نیست.")
     if stale_prices:
         notes.append(f"{stale_prices} قیمت رقیب کهنه است و در تحلیل بازار لحاظ نشد.")
 
@@ -511,7 +510,6 @@ def build_analysis_payload(
             ),
             "top_days": _top_days(current_sales),
             "daily": _daily_series(current_sales, current_start, to_date),
-            "category_avg_30d": None,
         },
         "purchases": {"available": cardex.configured, **purchases},
         "inventory": inventory,

@@ -22,7 +22,6 @@ class AIConfigRepository:
                 base_url="",
                 api_key=None,
                 model_id="",
-                system_prompt="",
             )
             self._session.add(row)
             self._session.flush()

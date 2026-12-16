@@ -1,7 +1,8 @@
 """AI handlers — management settings, connection test, and product analysis.
 
-An `owner` or `admin` enters the OpenAI-compatible endpoint, model, API key,
-and shared system prompt from the panel; one model serves every AI feature. The
+An `owner` or `admin` enters the OpenAI-compatible endpoint, model, and API
+key from the panel; one model serves every AI feature, and each analysis supplies
+its own server-built system prompt. The
 key is write-only: it is accepted by PUT and never returned; only `api_key_set`
 leaves the API. Management accounts generate and delete product analysis; every
 signed-in account can read the saved report.
@@ -47,6 +48,11 @@ from app.schemas import (
     AISettingsOut,
     AITestIn,
     AITestOut,
+    AnalysisHistoryCreateIn,
+    AnalysisHistoryItemOut,
+    AnalysisHistoryOut,
+    AnalysisHistoryScope,
+    AnalysisHistoryUpdateIn,
     AnalysisReportOut,
     DashboardAnalysisIn,
     ProductAnalysisReportOut,
@@ -59,6 +65,7 @@ from app.services import (
     AIProviderError,
     AIService,
     AIStream,
+    AnalysisHistoryService,
     AnalysisReportService,
     DashboardAnalysisService,
     ProductAnalysisProductNotFoundError,
@@ -159,8 +166,8 @@ def _stream_events(
     response_model=AISettingsOut,
     summary="Read AI settings",
     description=(
-        "Effective OpenAI-compatible base URL, model id, shared system prompt, "
-        "and whether an API key is stored. The key itself is never returned."
+        "Effective OpenAI-compatible base URL, model id, and whether an API key "
+        "is stored. The key itself is never returned."
     ),
     responses={403: FORBIDDEN},
 )
@@ -177,8 +184,7 @@ def get_ai_settings(
     summary="Update AI settings",
     description=(
         "Partial update of the AI connection. Omitted fields keep their value; "
-        "an empty `api_key` keeps the stored key, an empty `system_prompt` "
-        "clears it. Management accounts only."
+        "an empty `api_key` keeps the stored key. Management accounts only."
     ),
     responses={403: FORBIDDEN, 422: VALIDATION_ERROR},
 )
@@ -191,7 +197,6 @@ def update_ai_settings(
         base_url=payload.base_url,
         api_key=payload.api_key,
         model_id=payload.model_id,
-        system_prompt=payload.system_prompt,
     )
     return AISettingsOut.model_validate(view)
 
@@ -313,8 +318,8 @@ def stream_product_analysis(
     except ProductAnalysisProductNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from None
 
-    # The JSON is data only. The prompt is fixed server-side so a product name
-    # or note can never be mistaken for an instruction.
+    # The JSON is data only. Both prompts are fixed server-side so a product
+    # name or note can never be mistaken for an instruction.
     prompt = product_analysis_prompt(context)
 
     def persist(content: str, model_id: str) -> datetime:
@@ -328,7 +333,10 @@ def stream_product_analysis(
             return saved.generated_at
 
     try:
-        stream = ai.stream([{"role": "user", "content": prompt}])
+        stream = ai.stream(
+            [{"role": "user", "content": prompt.user}],
+            system_prompt=prompt.system,
+        )
     except AINotConfiguredError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
@@ -405,7 +413,10 @@ def stream_dashboard_analysis(
             return saved.generated_at
 
     try:
-        stream = ai.stream([{"role": "user", "content": prompt}])
+        stream = ai.stream(
+            [{"role": "user", "content": prompt.user}],
+            system_prompt=prompt.system,
+        )
     except AINotConfiguredError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
@@ -490,7 +501,10 @@ def stream_report_analysis(
             return saved.generated_at
 
     try:
-        stream = ai.stream([{"role": "user", "content": prompt}])
+        stream = ai.stream(
+            [{"role": "user", "content": prompt.user}],
+            system_prompt=prompt.system,
+        )
     except AINotConfiguredError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
@@ -596,6 +610,73 @@ def get_report_analysis_report(
     return report
 
 
+@router.delete(
+    "/dashboard/analysis/report",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+    summary="Delete the saved dashboard analysis",
+    description=(
+        "Removes the last complete AI dashboard analysis for one window. Owner "
+        "and admin only. Idempotent: deleting a missing report still returns `204`."
+    ),
+    responses={403: FORBIDDEN, 422: VALIDATION_ERROR},
+)
+def delete_dashboard_analysis_report(
+    period: str = Query(
+        default="7_days",
+        pattern="^(today|3_days|7_days|30_days|custom)$",
+    ),
+    from_date: date | None = Query(default=None),  # noqa: B008
+    to_date: date | None = Query(default=None),  # noqa: B008
+    _admin: Admin = Depends(require_admin),  # noqa: B008
+    session: Session = Depends(get_db),  # noqa: B008
+) -> None:
+    AnalysisReportService(session).delete_dashboard(
+        period=period,
+        from_date=from_date,
+        to_date=to_date,
+    )
+    session.commit()
+
+
+@router.delete(
+    "/reports/{kind}/analysis/report",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+    summary="Delete the saved report analysis",
+    description=(
+        "Removes the last complete AI analysis for one report kind and filter "
+        "set. Owner and admin only. Idempotent: deleting a missing report still "
+        "returns `204`."
+    ),
+    responses={403: FORBIDDEN, 422: VALIDATION_ERROR},
+)
+def delete_report_analysis_report(
+    kind: ReportKind,
+    period: str = Query(
+        default="30_days",
+        pattern="^(today|3_days|7_days|30_days|custom)$",
+    ),
+    from_date: date | None = Query(default=None),  # noqa: B008
+    to_date: date | None = Query(default=None),  # noqa: B008
+    sale_type_id: int | None = Query(default=None, ge=1),  # noqa: B008
+    top_group: TopGroup | None = Query(default=None),  # noqa: B008
+    q: str = Query(default="", max_length=200),
+    _admin: Admin = Depends(require_admin),  # noqa: B008
+    session: Session = Depends(get_db),  # noqa: B008
+) -> None:
+    AnalysisReportService(session).delete_report(
+        kind=kind,
+        period=period,
+        from_date=from_date,
+        to_date=to_date,
+        sale_type_id=sale_type_id,
+        top_group=top_group,
+        q=q,
+    )
+    session.commit()
+
+
 @router.get(
     "/products/{product_id}/analysis/report",
     response_model=ProductAnalysisReportOut,
@@ -637,3 +718,104 @@ def delete_product_analysis_report(
     session: Session = Depends(get_db),  # noqa: B008
 ) -> None:
     ProductAnalysisReportService(session).delete(product_id)
+
+
+@router.get(
+    "/analysis/history",
+    response_model=list[AnalysisHistoryItemOut],
+    summary="List saved analysis history entries",
+    description=(
+        "Named AI analysis snapshots for one analysis section, newest first. "
+        "Any signed-in account can read the list; the full text is fetched by "
+        "id."
+    ),
+    responses={422: VALIDATION_ERROR},
+)
+def list_analysis_history(
+    scope: AnalysisHistoryScope,
+    _user: Admin = Depends(require_user),  # noqa: B008
+    session: Session = Depends(get_db_readonly),  # noqa: B008
+) -> list[AnalysisHistoryItemOut]:
+    return AnalysisHistoryService(session).list(scope)
+
+
+@router.get(
+    "/analysis/history/{entry_id}",
+    response_model=AnalysisHistoryOut,
+    summary="Read one saved analysis history entry",
+    description="The full AI analysis text for one history entry.",
+    responses={404: NOT_FOUND, 422: VALIDATION_ERROR},
+)
+def get_analysis_history_entry(
+    entry_id: int,
+    _user: Admin = Depends(require_user),  # noqa: B008
+    session: Session = Depends(get_db_readonly),  # noqa: B008
+) -> AnalysisHistoryOut:
+    entry = AnalysisHistoryService(session).get(entry_id)
+    if entry is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="گزارش تاریخی با این شناسه وجود ندارد",
+        )
+    return entry
+
+
+@router.post(
+    "/analysis/history",
+    response_model=AnalysisHistoryOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Save an analysis output to history",
+    description=(
+        "Stores the visible AI analysis text as a named history snapshot for "
+        "the dashboard or a report section. Owner and admin only."
+    ),
+    responses={403: FORBIDDEN, 422: VALIDATION_ERROR},
+)
+def save_analysis_history(
+    payload: AnalysisHistoryCreateIn,
+    _admin: Admin = Depends(require_admin),  # noqa: B008
+    session: Session = Depends(get_db),  # noqa: B008
+) -> AnalysisHistoryOut:
+    saved = AnalysisHistoryService(session).save(payload)
+    session.commit()
+    return saved
+
+
+@router.patch(
+    "/analysis/history/{entry_id}",
+    response_model=AnalysisHistoryOut,
+    summary="Rename a saved analysis history entry",
+    description="Changes the admin-chosen name of one history entry. Owner and admin only.",
+    responses={403: FORBIDDEN, 404: NOT_FOUND, 422: VALIDATION_ERROR},
+)
+def rename_analysis_history_entry(
+    entry_id: int,
+    payload: AnalysisHistoryUpdateIn,
+    _admin: Admin = Depends(require_admin),  # noqa: B008
+    session: Session = Depends(get_db),  # noqa: B008
+) -> AnalysisHistoryOut:
+    renamed = AnalysisHistoryService(session).rename(entry_id, payload)
+    if renamed is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="گزارش تاریخی با این شناسه وجود ندارد",
+        )
+    session.commit()
+    return renamed
+
+
+@router.delete(
+    "/analysis/history/{entry_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+    summary="Delete a saved analysis history entry",
+    description=("Owner and admin only. Idempotent: deleting a missing entry still returns `204`."),
+    responses={403: FORBIDDEN, 422: VALIDATION_ERROR},
+)
+def delete_analysis_history_entry(
+    entry_id: int,
+    _admin: Admin = Depends(require_admin),  # noqa: B008
+    session: Session = Depends(get_db),  # noqa: B008
+) -> None:
+    AnalysisHistoryService(session).delete(entry_id)
+    session.commit()

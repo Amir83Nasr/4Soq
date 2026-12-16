@@ -7,19 +7,17 @@ import { BusyLabel } from "@workspace/ui/primitives/busy-label"
 import { Button } from "@workspace/ui/primitives/button"
 import { Input } from "@workspace/ui/primitives/input"
 import { Spinner } from "@workspace/ui/primitives/spinner"
-import { Textarea } from "@workspace/ui/primitives/textarea"
 import { toast } from "@workspace/ui/primitives/sonner"
 
 import { api, type AISettings } from "@/lib/api"
 
 const TEST_PROMPT = "سلام! در یک جمله کوتاه بگو آماده‌ای."
 
-/** AI connection and shared system-prompt editor for management accounts. */
+/** AI connection editor for management accounts. */
 export function AISettingsForm() {
   const [baseUrl, setBaseUrl] = useState("")
   const [apiKey, setApiKey] = useState("")
   const [modelId, setModelId] = useState("")
-  const [systemPrompt, setSystemPrompt] = useState("")
   const [apiKeySet, setApiKeySet] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -28,7 +26,6 @@ export function AISettingsForm() {
   function apply(data: AISettings) {
     setBaseUrl(data.base_url ?? "")
     setModelId(data.model_id ?? "")
-    setSystemPrompt(data.system_prompt ?? "")
     setApiKeySet(data.api_key_set)
     setApiKey("")
   }
@@ -61,7 +58,6 @@ export function AISettingsForm() {
         base_url: baseUrl.trim(),
         api_key: apiKey === "" ? null : apiKey,
         model_id: modelId.trim(),
-        system_prompt: systemPrompt,
       })
       apply(data)
       toast.success("تنظیمات هوش مصنوعی ذخیره شد.")
@@ -146,23 +142,6 @@ export function AISettingsForm() {
             aria-label="کلید API هوش مصنوعی"
             className="h-11 sm:h-9"
           />
-        </label>
-        <label className="flex flex-col gap-1.5 sm:col-span-2">
-          <span className="text-sm font-medium">
-            دستور سیستمی (System Prompt)
-          </span>
-          <Textarea
-            dir="rtl"
-            rows={5}
-            value={systemPrompt}
-            onChange={(e) => setSystemPrompt(e.target.value)}
-            placeholder="مثلاً: تو دستیار فروشگاه چهارسوق هستی و فقط فارسی پاسخ می‌دهی."
-            aria-label="دستور سیستمی هوش مصنوعی"
-            className="min-h-28"
-          />
-          <span className="text-xs text-muted-foreground">
-            خالی گذاشتن آن، دستور سیستمی را پاک می‌کند.
-          </span>
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-3">

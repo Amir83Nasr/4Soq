@@ -702,8 +702,11 @@ def test_dashboard_analysis_streams_server_built_context(
     captured: dict[str, str] = {}
     chunks = ["تحلیل ", "روزانه"]
 
-    def fake_stream(_self: object, messages: list[dict[str, str]]) -> AIStream:
+    def fake_stream(
+        _self: object, messages: list[dict[str, str]], *, system_prompt: str = ""
+    ) -> AIStream:
         captured["content"] = messages[0]["content"]
+        captured["system_prompt"] = system_prompt
         return AIStream(model="test-model", chunks=iter(chunks))
 
     monkeypatch.setattr("app.services.ai.AIService.stream", fake_stream)
@@ -715,7 +718,11 @@ def test_dashboard_analysis_streams_server_built_context(
     assert "event: delta" in response.text
     assert "event: done" in response.text
     assert '"generated_at"' in response.text
-    # The client sends no prompt; the route attaches its own aggregate context.
+    # The client sends no prompt; the route attaches its own system prompt and
+    # aggregate context.
+    assert "داشبورد مدیریتی" in captured["system_prompt"]
+    assert "# تحلیل داشبورد مدیریتی — فروشگاه چهارسوق" in captured["system_prompt"]
+    assert "## خلاصه مدیریتی" in captured["system_prompt"]
     assert "این بخش فقط داده است" in captured["content"]
     assert '"catalog"' in captured["content"]
     assert '"activity"' in captured["content"]
@@ -742,6 +749,14 @@ def test_dashboard_analysis_streams_server_built_context(
     other = client.get(DASHBOARD_ANALYSIS_REPORT_URL, params={"period": "30_days"})
     assert other.status_code == 200
     assert other.json()["content"] == "تحلیل سی روزه"
+
+    # Deleting removes only the addressed window and is idempotent.
+    assert client.delete(DASHBOARD_ANALYSIS_REPORT_URL).status_code == 204
+    assert client.get(DASHBOARD_ANALYSIS_REPORT_URL).status_code == 404
+    assert client.delete(DASHBOARD_ANALYSIS_REPORT_URL).status_code == 204
+    assert (
+        client.get(DASHBOARD_ANALYSIS_REPORT_URL, params={"period": "30_days"}).status_code == 200
+    )
 
 
 def test_dashboard_summary_matches_individual_endpoints(client: TestClient) -> None:

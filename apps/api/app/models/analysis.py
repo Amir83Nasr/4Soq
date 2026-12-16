@@ -1,4 +1,4 @@
-"""Latest AI analysis reports — one replaceable row per product or context."""
+"""AI analysis reports — latest per context plus named history entries."""
 
 from datetime import datetime
 
@@ -44,5 +44,26 @@ class AnalysisReport(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     model_id: Mapped[str] = mapped_column(String(255), nullable=False)
     generated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+
+class AnalysisHistory(Base):
+    """One named snapshot saved by a management account from an AI analysis.
+
+    History rows are append-only snapshots scoped to the analysis section
+    ("dashboard" or "report:<kind>"); the latest-per-context table above stays
+    independent and replaceable.
+    """
+
+    __tablename__ = "analysis_history"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    scope: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    model_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )

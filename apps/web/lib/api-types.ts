@@ -283,7 +283,6 @@ export interface ParsinaConnectionUpdate {
 export interface AISettings {
   base_url: string
   model_id: string
-  system_prompt: string
   api_key_set: boolean
   configured: boolean
 }
@@ -293,7 +292,6 @@ export interface AISettingsUpdate {
   /** Empty string keeps the stored key. */
   api_key?: string | null
   model_id?: string
-  system_prompt?: string
 }
 
 export interface AITestResult {
@@ -323,6 +321,35 @@ export interface AnalysisReport {
   content: string
   model_id: string
   generated_at: string
+}
+
+/** Analysis section whose named history snapshots are listed. */
+export type AnalysisHistoryScope =
+  | "dashboard"
+  | "report:sale"
+  | "report:purchase"
+
+/** One named analysis snapshot in the history list (without its text). */
+export interface AnalysisHistoryItem {
+  id: number
+  scope: AnalysisHistoryScope
+  name: string
+  model_id: string
+  generated_at: string
+  created_at: string
+}
+
+/** One named analysis snapshot with its full AI text. */
+export interface AnalysisHistoryEntry extends AnalysisHistoryItem {
+  content: string
+}
+
+export interface AnalysisHistoryCreate {
+  scope: AnalysisHistoryScope
+  name: string
+  content: string
+  model_id: string
+  generated_at?: string
 }
 
 export type CardexPeriodKey =

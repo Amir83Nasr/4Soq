@@ -11,19 +11,28 @@ import { StreamedAnalysisDialog } from "@/components/ai/streamed-analysis-dialog
 export function DashboardAIAnalysis({
   canManage,
   filters,
-  periodLabel,
+  defaultName,
 }: {
   canManage: boolean
   filters: DashboardAnalysisFilters
-  periodLabel: string
+  defaultName: string
 }) {
   if (!canManage) return null
+  const contextKey = [
+    "dashboard",
+    filters.period,
+    filters.from_date,
+    filters.to_date,
+  ].join("|")
   return (
     <StreamedAnalysisDialog
-      key={[filters.period, filters.from_date, filters.to_date].join("|")}
+      key={contextKey}
+      taskKey={contextKey}
+      scope="dashboard"
+      defaultName={defaultName}
+      notifyLabel="تحلیل داشبورد"
       triggerLabel="تحلیل با هوش مصنوعی"
       title="تحلیل داشبورد"
-      description={`فروش، خرید، موجودی، ترکیب بخش‌ها و اختلاف قیمت رقبا در بازه ${periodLabel} همراه با مقایسه با دوره قبل. این تحلیل بر پایه داده لحظه تولید است و جای تصمیم نهایی مدیر را نمی‌گیرد.`}
       loadSaved={() => api.dashboardAnalysisReport(filters)}
       start={(handlers, signal) =>
         api.streamDashboardAnalysis(filters, handlers, signal)

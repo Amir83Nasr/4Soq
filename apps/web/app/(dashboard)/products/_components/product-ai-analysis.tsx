@@ -1,7 +1,7 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
-import { Copy, RefreshCw, Sparkles, Square, Trash2 } from "lucide-react"
+import { useEffect, useState } from "react"
+import { RefreshCw, Sparkles, Square, Trash2 } from "lucide-react"
 
 import { formatPersianDateTime } from "@workspace/ui/lib/date"
 import { formatPersianNumber } from "@workspace/ui/lib/number"
@@ -9,18 +9,18 @@ import { Button } from "@workspace/ui/primitives/button"
 import { Spinner } from "@workspace/ui/primitives/spinner"
 import { toast } from "@workspace/ui/primitives/sonner"
 
+import { ApiRequestError, api, type ProductAnalysisReport } from "@/lib/api"
 import {
-  ApiRequestError,
-  api,
-  type AIStreamDone,
-  type ProductAnalysisReport,
-} from "@/lib/api"
-import { copyTextToClipboard } from "@/lib/clipboard"
+  clearAITask,
+  startAITask,
+  stopAITask,
+  useAITask,
+} from "@/lib/ai-analysis-store"
+import { CopyButton } from "@/components/copy-button"
+import { AnalysisMarkdown } from "@/components/ai/analysis-markdown"
 
 const GENERATE_ERROR = "تهیه گزارش تحلیلی انجام نشد. دوباره تلاش کنید."
 const DELETE_ERROR = "حذف گزارش انجام نشد. دوباره تلاش کنید."
-
-type Phase = "idle" | "reading" | "writing"
 
 /**
  * AI report for one product. The backend assembles the context and saves the
@@ -37,14 +37,17 @@ export function ProductAIAnalysis({
   /** Owner/admin generate and delete; viewers only read the saved report. */
   canManage: boolean
 }) {
-  const [report, setReport] = useState("")
-  const [done, setDone] = useState<AIStreamDone | null>(null)
+  const taskKey = `product:${productId}`
+  const task = useAITask(taskKey)
   const [saved, setSaved] = useState<ProductAnalysisReport | null>(null)
   const [loadingSaved, setLoadingSaved] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [phase, setPhase] = useState<Phase>("idle")
-  const controllerRef = useRef<AbortController | null>(null)
-  const busy = phase !== "idle"
+
+  const busy = task?.status === "running"
+  const phase = task?.phase ?? "reading"
+  const done = task?.done ?? null
+  const error = task?.error ?? null
+  const report = task ? task.content : (saved?.content ?? "")
+  const generatedAt = task?.generatedAt ?? null
 
   // The tab is keyed by product, so this runs once per dialog/product.
   useEffect(() => {
@@ -54,7 +57,6 @@ export function ProductAIAnalysis({
       .then((data) => {
         if (cancelled) return
         setSaved(data)
-        setReport(data.content)
       })
       .catch((err: unknown) => {
         if (cancelled) return
@@ -70,67 +72,35 @@ export function ProductAIAnalysis({
     }
   }, [productId])
 
-  async function start() {
+  function start() {
     if (!canManage || busy || loadingSaved) return
-    const controller = new AbortController()
-    controllerRef.current = controller
-    setPhase("reading")
-    setError(null)
-    setReport("")
-    setDone(null)
-    setSaved(null)
-
-    try {
-      await api.streamProductAnalysis(
-        productId,
-        {
-          onDelta: (chunk) => {
-            setPhase("writing")
-            setReport((previous) => previous + chunk)
-          },
-          onDone: setDone,
-        },
-        controller.signal
-      )
-    } catch (err) {
-      // A user-triggered stop is not an error; the partial report stays.
-      if (err instanceof DOMException && err.name === "AbortError") return
-      setError(err instanceof Error ? err.message : GENERATE_ERROR)
-    } finally {
-      if (controllerRef.current === controller) controllerRef.current = null
-      setPhase("idle")
-    }
+    startAITask(
+      taskKey,
+      {
+        notifyLabel: `گزارش تحلیلی کالای «${productName}»`,
+        errorMessage: GENERATE_ERROR,
+      },
+      (handlers, signal) =>
+        api.streamProductAnalysis(productId, handlers, signal)
+    )
   }
 
   function stop() {
-    controllerRef.current?.abort()
-  }
-
-  async function copy() {
-    try {
-      await copyTextToClipboard(report)
-      toast.success("گزارش کپی شد.")
-    } catch {
-      toast.error("کپی گزارش انجام نشد.")
-    }
+    stopAITask(taskKey)
   }
 
   async function remove() {
     if (busy) return
     try {
       await api.deleteProductAnalysisReport(productId)
-      setReport("")
-      setDone(null)
+      clearAITask(taskKey)
       setSaved(null)
-      setError(null)
       toast.success("گزارش حذف شد.")
     } catch (err) {
       // A report that never reached the database is only in local state.
       if (err instanceof ApiRequestError && err.status === 404) {
-        setReport("")
-        setDone(null)
+        clearAITask(taskKey)
         setSaved(null)
-        setError(null)
         toast.success("گزارش حذف شد.")
         return
       }
@@ -138,7 +108,7 @@ export function ProductAIAnalysis({
     }
   }
 
-  if (loadingSaved) {
+  if (loadingSaved && task === null) {
     return (
       <div
         className="space-y-2 rounded-2xl border border-border/70 bg-muted/20 p-4"
@@ -198,6 +168,11 @@ export function ProductAIAnalysis({
                   ? "در حال تحلیل داده…"
                   : "در حال نوشتن گزارش…"}
               </span>
+            ) : generatedAt ? (
+              <span className="text-xs text-muted-foreground">
+                ذخیره‌شده {formatPersianDateTime(generatedAt)} ·{" "}
+                {done?.model ?? saved?.model_id ?? "—"}
+              </span>
             ) : saved ? (
               <span className="text-xs text-muted-foreground">
                 ذخیره‌شده {formatPersianDateTime(saved.generated_at)} ·{" "}
@@ -233,16 +208,14 @@ export function ProductAIAnalysis({
                       تولید مجدد
                     </Button>
                   ) : null}
-                  <Button
-                    type="button"
+                  <CopyButton
+                    text={report}
                     variant="ghost"
-                    onClick={() => void copy()}
+                    successMessage="گزارش کپی شد."
+                    errorMessage="کپی گزارش انجام نشد."
                     disabled={report === ""}
                     className="h-8 gap-1.5 text-xs"
-                  >
-                    <Copy className="size-3.5" aria-hidden="true" />
-                    کپی
-                  </Button>
+                  />
                 </>
               )}
             </span>
@@ -268,18 +241,7 @@ export function ProductAIAnalysis({
             ) : null}
 
             {report !== "" ? (
-              <div
-                dir="rtl"
-                className="text-[13px] leading-7 whitespace-pre-wrap"
-              >
-                {report}
-                {busy ? (
-                  <span
-                    aria-hidden="true"
-                    className="ms-0.5 inline-block h-4 w-1 animate-pulse bg-primary align-middle"
-                  />
-                ) : null}
-              </div>
+              <AnalysisMarkdown content={report} streaming={busy} />
             ) : busy ? (
               <div className="space-y-2" aria-hidden="true">
                 <div className="h-3 w-2/3 animate-pulse rounded bg-muted" />

@@ -126,6 +126,13 @@ export function DashboardActivitySection({
     period === "custom" && customRange
       ? `${formatJalaliParts(isoDayToJalali(customRange.from))} تا ${formatJalaliParts(isoDayToJalali(customRange.to))}`
       : (periods.find((item) => item.key === period)?.label ?? "۷ روز گذشته")
+  const analysisFrom =
+    period === "custom" ? customRange?.from : activity?.from_date
+  const analysisTo = period === "custom" ? customRange?.to : activity?.to_date
+  const analysisDefaultName =
+    analysisFrom && analysisTo
+      ? `از ${formatJalaliParts(isoDayToJalali(analysisFrom))} تا ${formatJalaliParts(isoDayToJalali(analysisTo))}`
+      : periodLabel
   const showActivity = activity !== null
   const analysisFilters: DashboardAnalysisFilters = {
     period,
@@ -165,7 +172,7 @@ export function DashboardActivitySection({
             <DashboardAIAnalysis
               canManage={canManage}
               filters={analysisFilters}
-              periodLabel={periodLabel}
+              defaultName={analysisDefaultName}
             />
           ) : null}
         </div>

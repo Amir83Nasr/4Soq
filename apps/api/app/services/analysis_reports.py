@@ -15,8 +15,16 @@ from typing import TYPE_CHECKING
 
 from app.core.top_groups import TopGroup
 from app.models.base import utcnow
-from app.repositories import AnalysisReportRepository
-from app.schemas import AnalysisReportOut, ReportKind
+from app.repositories import AnalysisHistoryRepository, AnalysisReportRepository
+from app.schemas import (
+    AnalysisHistoryCreateIn,
+    AnalysisHistoryItemOut,
+    AnalysisHistoryOut,
+    AnalysisHistoryScope,
+    AnalysisHistoryUpdateIn,
+    AnalysisReportOut,
+    ReportKind,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -181,6 +189,42 @@ class AnalysisReportService:
             model_id=model_id,
         )
 
+    def delete_dashboard(
+        self,
+        *,
+        period: str = DEFAULT_DASHBOARD_PERIOD,
+        from_date: date | None = None,
+        to_date: date | None = None,
+    ) -> None:
+        key = dashboard_context_key(
+            period=period,
+            from_date=from_date,
+            to_date=to_date,
+        )
+        self._repo.delete(DASHBOARD_SCOPE, key)
+
+    def delete_report(
+        self,
+        *,
+        kind: ReportKind,
+        period: str = "30_days",
+        from_date: date | None = None,
+        to_date: date | None = None,
+        sale_type_id: int | None = None,
+        top_group: TopGroup | None = None,
+        q: str = "",
+    ) -> None:
+        key = report_context_key(
+            kind=kind,
+            period=period,
+            from_date=from_date,
+            to_date=to_date,
+            sale_type_id=sale_type_id,
+            top_group=top_group,
+            q=q,
+        )
+        self._repo.delete(report_scope(kind), key)
+
     def _get(self, scope: str, context_key: str) -> AnalysisReportOut | None:
         row = self._repo.get(scope, context_key)
         return AnalysisReportOut.model_validate(row) if row is not None else None
@@ -201,3 +245,42 @@ class AnalysisReportService:
             generated_at=utcnow(),
         )
         return AnalysisReportOut.model_validate(row)
+
+
+class AnalysisHistoryService:
+    """Lists, reads, saves, and deletes named analysis history snapshots.
+
+    Snapshot rows are scoped to one analysis section; saving creates a new row
+    so the admin keeps earlier named reports alongside the latest-per-context
+    cache. The caller owns the transaction.
+    """
+
+    def __init__(self, session: Session) -> None:
+        self._repo = AnalysisHistoryRepository(session)
+
+    def list(self, scope: AnalysisHistoryScope) -> list[AnalysisHistoryItemOut]:
+        rows = self._repo.list_by_scope(scope)
+        return [AnalysisHistoryItemOut.model_validate(row) for row in rows]
+
+    def get(self, entry_id: int) -> AnalysisHistoryOut | None:
+        row = self._repo.get(entry_id)
+        return AnalysisHistoryOut.model_validate(row) if row is not None else None
+
+    def save(self, payload: AnalysisHistoryCreateIn) -> AnalysisHistoryOut:
+        now = utcnow()
+        row = self._repo.create(
+            scope=payload.scope,
+            name=payload.name,
+            content=payload.content,
+            model_id=payload.model_id,
+            generated_at=payload.generated_at or now,
+            created_at=now,
+        )
+        return AnalysisHistoryOut.model_validate(row)
+
+    def rename(self, entry_id: int, payload: AnalysisHistoryUpdateIn) -> AnalysisHistoryOut | None:
+        row = self._repo.update_name(entry_id, payload.name)
+        return AnalysisHistoryOut.model_validate(row) if row is not None else None
+
+    def delete(self, entry_id: int) -> None:
+        self._repo.delete(entry_id)

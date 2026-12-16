@@ -1,9 +1,9 @@
 """AI service — management-managed config plus the shared completion entry point.
 
 Every AI feature should call ``AIService.complete`` (or ``stream``) rather than
-building a provider request itself: the system prompt, credentials, error
-mapping, and timeout stay in one place. One configured model serves every
-feature, including product analysis.
+building a provider request itself: credentials, error mapping, and timeout
+stay in one place. One configured model serves every feature, and each feature
+supplies its own server-built system prompt.
 """
 
 from __future__ import annotations
@@ -65,7 +65,6 @@ class EffectiveAIConfig:
     base_url: str
     api_key: str
     model_id: str
-    system_prompt: str
 
     @property
     def configured(self) -> bool:
@@ -100,7 +99,6 @@ class AIService:
             base_url=(row.base_url if row is not None else "").strip() or DEFAULT_AI_BASE_URL,
             api_key=(row.api_key if row is not None else None) or "",
             model_id=(row.model_id if row is not None else "").strip() or DEFAULT_AI_MODEL_ID,
-            system_prompt=row.system_prompt if row is not None else "",
         )
 
     def get_view(self) -> dict[str, object]:
@@ -109,7 +107,6 @@ class AIService:
         return {
             "base_url": effective.base_url,
             "model_id": effective.model_id,
-            "system_prompt": effective.system_prompt,
             "api_key_set": bool(effective.api_key),
             "configured": effective.configured,
         }
@@ -120,15 +117,12 @@ class AIService:
         base_url: str | None = None,
         api_key: str | None = None,
         model_id: str | None = None,
-        system_prompt: str | None = None,
     ) -> dict[str, object]:
         row = self._config.ensure()
         if base_url is not None:
             row.base_url = base_url.rstrip("/")
         if model_id is not None:
             row.model_id = model_id
-        if system_prompt is not None:
-            row.system_prompt = system_prompt
         # An empty key means "keep the stored one", matching Parsina's password.
         if api_key is not None and api_key != "":
             row.api_key = api_key
@@ -148,17 +142,17 @@ class AIService:
             raise AINotConfiguredError(AI_NOT_CONFIGURED_MESSAGE)
         return effective
 
-    def complete(self, messages: Sequence[AIMessage]) -> AICompletion:
-        """Send one buffered completion with the configured model and prompt."""
+    def complete(self, messages: Sequence[AIMessage], *, system_prompt: str = "") -> AICompletion:
+        """Send one buffered completion with the configured model and a system prompt."""
         effective = self._effective_or_raise()
         try:
-            return self._client(effective).complete(messages, system_prompt=effective.system_prompt)
+            return self._client(effective).complete(messages, system_prompt=system_prompt)
         except AIError as exc:
             log.warning("AI completion failed: %s", exc)
             raise AIProviderError(_provider_message(exc)) from exc
 
-    def stream(self, messages: Sequence[AIMessage]) -> AIStream:
-        """Start a streaming completion with the configured model.
+    def stream(self, messages: Sequence[AIMessage], *, system_prompt: str = "") -> AIStream:
+        """Start a streaming completion with the configured model and a system prompt.
 
         Configuration is resolved eagerly so the route can return a proper
         error before opening the event stream; provider failures happen while
@@ -174,7 +168,7 @@ class AIService:
             for attempt in range(AI_STREAM_EMPTY_RETRIES + 1):
                 emitted = False
                 try:
-                    for chunk in client.stream(messages, system_prompt=effective.system_prompt):
+                    for chunk in client.stream(messages, system_prompt=system_prompt):
                         emitted = True
                         yield chunk
                     return
