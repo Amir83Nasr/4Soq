@@ -166,8 +166,8 @@ def _stream_events(
     response_model=AISettingsOut,
     summary="Read AI settings",
     description=(
-        "Effective OpenAI-compatible base URL, model id, and whether an API key "
-        "is stored. The key itself is never returned."
+        "Effective OpenAI-compatible base URL, model id, the analysis system "
+        "prompts, and whether an API key is stored. The key itself is never returned."
     ),
     responses={403: FORBIDDEN},
 )
@@ -183,8 +183,9 @@ def get_ai_settings(
     response_model=AISettingsOut,
     summary="Update AI settings",
     description=(
-        "Partial update of the AI connection. Omitted fields keep their value; "
-        "an empty `api_key` keeps the stored key. Management accounts only."
+        "Partial update of the AI connection and per-analysis system prompts. "
+        "Omitted fields keep their value; an empty `api_key` keeps the stored key "
+        "and empty prompt fields restore the built-in defaults. Management accounts only."
     ),
     responses={403: FORBIDDEN, 422: VALIDATION_ERROR},
 )
@@ -197,6 +198,9 @@ def update_ai_settings(
         base_url=payload.base_url,
         api_key=payload.api_key,
         model_id=payload.model_id,
+        product_system_prompt=payload.product_system_prompt,
+        dashboard_system_prompt=payload.dashboard_system_prompt,
+        report_system_prompt=payload.report_system_prompt,
     )
     return AISettingsOut.model_validate(view)
 
@@ -307,7 +311,8 @@ def stream_product_analysis(
 ) -> StreamingResponse:
     ai = AIService(session)
     # Fail before the live cardex fetch when the provider is not configured yet.
-    if not ai.get_view()["configured"]:
+    view = ai.get_view()
+    if not view["configured"]:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=AI_NOT_CONFIGURED_MESSAGE,
@@ -320,7 +325,7 @@ def stream_product_analysis(
 
     # The JSON is data only. Both prompts are fixed server-side so a product
     # name or note can never be mistaken for an instruction.
-    prompt = product_analysis_prompt(context)
+    prompt = product_analysis_prompt(context, system_prompt=str(view["product_system_prompt"]))
 
     def persist(content: str, model_id: str) -> datetime:
         # The request session is read-only and may close with the response;
@@ -380,7 +385,8 @@ def stream_dashboard_analysis(
     session: Session = Depends(get_db_readonly),  # noqa: B008
 ) -> StreamingResponse:
     ai = AIService(session)
-    if not ai.get_view()["configured"]:
+    view = ai.get_view()
+    if not view["configured"]:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=AI_NOT_CONFIGURED_MESSAGE,
@@ -398,7 +404,7 @@ def stream_dashboard_analysis(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from None
-    prompt = dashboard_analysis_prompt(context)
+    prompt = dashboard_analysis_prompt(context, system_prompt=str(view["dashboard_system_prompt"]))
 
     def persist(content: str, model_id: str) -> datetime:
         with Session(get_engine()) as db:
@@ -460,7 +466,8 @@ def stream_report_analysis(
     session: Session = Depends(get_db_readonly),  # noqa: B008
 ) -> StreamingResponse:
     ai = AIService(session)
-    if not ai.get_view()["configured"]:
+    view = ai.get_view()
+    if not view["configured"]:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=AI_NOT_CONFIGURED_MESSAGE,
@@ -482,7 +489,7 @@ def stream_report_analysis(
             detail=str(exc),
         ) from None
 
-    prompt = report_analysis_prompt(kind=kind, context=context)
+    prompt = report_analysis_prompt(context, system_prompt=str(view["report_system_prompt"]))
 
     def persist(content: str, model_id: str) -> datetime:
         with Session(get_engine()) as db:

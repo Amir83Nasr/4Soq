@@ -68,7 +68,7 @@
           "AI"
         ],
         "summary": "Read AI settings",
-        "description": "Effective OpenAI-compatible base URL, model id, and whether an API key is stored. The key itself is never returned.",
+        "description": "Effective OpenAI-compatible base URL, model id, the analysis system prompts, and whether an API key is stored. The key itself is never returned.",
         "operationId": "get_ai_settings",
         "responses": {
           "200": {
@@ -113,7 +113,7 @@
           "AI"
         ],
         "summary": "Update AI settings",
-        "description": "Partial update of the AI connection. Omitted fields keep their value; an empty `api_key` keeps the stored key. Management accounts only.",
+        "description": "Partial update of the AI connection and per-analysis system prompts. Omitted fields keep their value; an empty `api_key` keeps the stored key and empty prompt fields restore the built-in defaults. Management accounts only.",
         "operationId": "update_ai_settings",
         "requestBody": {
           "content": {
@@ -5955,6 +5955,45 @@
             ],
             "title": "Model Id",
             "description": "Model id, e.g. gapgpt-deepseek-v4.1-flash."
+          },
+          "product_system_prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product System Prompt",
+            "description": "Product-analysis system prompt; an empty string restores the default."
+          },
+          "dashboard_system_prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dashboard System Prompt",
+            "description": "Dashboard-analysis system prompt; an empty string restores the default."
+          },
+          "report_system_prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report System Prompt",
+            "description": "Report-analysis system prompt; an empty string restores the default."
           }
         },
         "type": "object",
@@ -5980,6 +6019,21 @@
             "title": "Model Id",
             "description": "Effective model id sent with every request."
           },
+          "product_system_prompt": {
+            "type": "string",
+            "title": "Product System Prompt",
+            "description": "Effective system prompt for product analysis (stored or built-in default)."
+          },
+          "dashboard_system_prompt": {
+            "type": "string",
+            "title": "Dashboard System Prompt",
+            "description": "Effective system prompt for dashboard analysis (stored or built-in default)."
+          },
+          "report_system_prompt": {
+            "type": "string",
+            "title": "Report System Prompt",
+            "description": "Effective system prompt for report analysis (stored or built-in default)."
+          },
           "api_key_set": {
             "type": "boolean",
             "title": "Api Key Set",
@@ -5995,6 +6049,9 @@
         "required": [
           "base_url",
           "model_id",
+          "product_system_prompt",
+          "dashboard_system_prompt",
+          "report_system_prompt",
           "api_key_set",
           "configured"
         ],

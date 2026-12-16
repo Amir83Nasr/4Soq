@@ -2,8 +2,9 @@
 
 Every AI feature should call ``AIService.complete`` (or ``stream``) rather than
 building a provider request itself: credentials, error mapping, and timeout
-stay in one place. One configured model serves every feature, and each feature
-supplies its own server-built system prompt.
+stay in one place. One configured model serves every feature, and each analysis
+uses its own system prompt (a stored owner/admin override or the built-in
+default).
 """
 
 from __future__ import annotations
@@ -26,6 +27,11 @@ from app.integrations.openai_compatible import (
 )
 from app.models.ai import AIConfig
 from app.repositories import AIConfigRepository
+from app.services.analysis_prompts import (
+    DASHBOARD_SYSTEM_PROMPT,
+    PRODUCT_SYSTEM_PROMPT,
+    REPORT_SYSTEM_PROMPT,
+)
 
 log = logging.getLogger("charsooq.ai")
 
@@ -65,6 +71,9 @@ class EffectiveAIConfig:
     base_url: str
     api_key: str
     model_id: str
+    product_system_prompt: str
+    dashboard_system_prompt: str
+    report_system_prompt: str
 
     @property
     def configured(self) -> bool:
@@ -90,6 +99,10 @@ def _provider_message(exc: AIError) -> str:
     return "سرویس هوش مصنوعی پاسخ معتبری نداد؛ دوباره تلاش کنید."
 
 
+def _prompt_or_default(stored: str, default: str) -> str:
+    return stored.strip() or default
+
+
 class AIService:
     def __init__(self, session: Session) -> None:
         self._config = AIConfigRepository(session)
@@ -99,6 +112,18 @@ class AIService:
             base_url=(row.base_url if row is not None else "").strip() or DEFAULT_AI_BASE_URL,
             api_key=(row.api_key if row is not None else None) or "",
             model_id=(row.model_id if row is not None else "").strip() or DEFAULT_AI_MODEL_ID,
+            product_system_prompt=_prompt_or_default(
+                row.product_system_prompt if row is not None else "",
+                PRODUCT_SYSTEM_PROMPT,
+            ),
+            dashboard_system_prompt=_prompt_or_default(
+                row.dashboard_system_prompt if row is not None else "",
+                DASHBOARD_SYSTEM_PROMPT,
+            ),
+            report_system_prompt=_prompt_or_default(
+                row.report_system_prompt if row is not None else "",
+                REPORT_SYSTEM_PROMPT,
+            ),
         )
 
     def get_view(self) -> dict[str, object]:
@@ -107,6 +132,9 @@ class AIService:
         return {
             "base_url": effective.base_url,
             "model_id": effective.model_id,
+            "product_system_prompt": effective.product_system_prompt,
+            "dashboard_system_prompt": effective.dashboard_system_prompt,
+            "report_system_prompt": effective.report_system_prompt,
             "api_key_set": bool(effective.api_key),
             "configured": effective.configured,
         }
@@ -117,12 +145,21 @@ class AIService:
         base_url: str | None = None,
         api_key: str | None = None,
         model_id: str | None = None,
+        product_system_prompt: str | None = None,
+        dashboard_system_prompt: str | None = None,
+        report_system_prompt: str | None = None,
     ) -> dict[str, object]:
         row = self._config.ensure()
         if base_url is not None:
             row.base_url = base_url.rstrip("/")
         if model_id is not None:
             row.model_id = model_id
+        if product_system_prompt is not None:
+            row.product_system_prompt = product_system_prompt.strip()
+        if dashboard_system_prompt is not None:
+            row.dashboard_system_prompt = dashboard_system_prompt.strip()
+        if report_system_prompt is not None:
+            row.report_system_prompt = report_system_prompt.strip()
         # An empty key means "keep the stored one", matching Parsina's password.
         if api_key is not None and api_key != "":
             row.api_key = api_key

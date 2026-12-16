@@ -564,7 +564,8 @@ def test_report_analysis_context_uses_filtered_data(
     assert "event: delta" in response.text
     assert '"generated_at"' in response.text
     assert "تحلیل‌گر گزارش فروش" in captured["system_prompt"]
-    assert "# تحلیل گزارش فروش — فروشگاه چهارسوق" in captured["system_prompt"]
+    assert "تو تحلیل‌گر گزارش فروش و خرید" in captured["system_prompt"]
+    assert "# تحلیل <report.label> — فروشگاه چهارسوق" in captured["system_prompt"]
     assert "## خلاصه مدیریتی" in captured["system_prompt"]
     assert '"top_products"' in captured["content"]
     assert '"report"' in captured["content"]

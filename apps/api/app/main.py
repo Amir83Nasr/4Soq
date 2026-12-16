@@ -57,6 +57,9 @@ _FIELD_LABELS: dict[str, str] = {
     "base_url": "آدرس پایه",
     "api_key": "کلید API",
     "model_id": "شناسه مدل",
+    "product_system_prompt": "دستور سیستمی تحلیل کالا",
+    "dashboard_system_prompt": "دستور سیستمی تحلیل داشبورد",
+    "report_system_prompt": "دستور سیستمی تحلیل گزارش",
     "prompt": "متن آزمایش",
 }
 

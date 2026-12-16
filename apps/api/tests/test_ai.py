@@ -251,12 +251,15 @@ def test_ai_settings_defaults(client: TestClient) -> None:
     login_owner(client)
     r = client.get(SETTINGS_URL)
     assert r.status_code == 200, r.text
-    assert r.json() == {
-        "base_url": DEFAULT_BASE_URL,
-        "model_id": DEFAULT_MODEL_ID,
-        "api_key_set": False,
-        "configured": False,
-    }
+    data = r.json()
+    assert data["base_url"] == DEFAULT_BASE_URL
+    assert data["model_id"] == DEFAULT_MODEL_ID
+    assert data["api_key_set"] is False
+    assert data["configured"] is False
+    assert "system_prompt" not in data
+    assert "تحلیل‌گر کالا" in data["product_system_prompt"]
+    assert "داشبورد مدیریتی" in data["dashboard_system_prompt"]
+    assert "گزارش فروش و خرید" in data["report_system_prompt"]
 
 
 def test_ai_settings_update_never_returns_the_key(client: TestClient) -> None:
@@ -267,12 +270,18 @@ def test_ai_settings_update_never_returns_the_key(client: TestClient) -> None:
             "base_url": "https://ai.example/v1/",
             "api_key": "sk-owner-secret",
             "model_id": "own-model",
+            "product_system_prompt": "دستور دلخواه کالا",
+            "dashboard_system_prompt": "دستور دلخواه داشبورد",
+            "report_system_prompt": "دستور دلخواه گزارش",
         },
     )
     assert r.status_code == 200, r.text
     data = r.json()
     assert data["base_url"] == "https://ai.example/v1"
     assert data["model_id"] == "own-model"
+    assert data["product_system_prompt"] == "دستور دلخواه کالا"
+    assert data["dashboard_system_prompt"] == "دستور دلخواه داشبورد"
+    assert data["report_system_prompt"] == "دستور دلخواه گزارش"
     assert "system_prompt" not in data
     assert data["api_key_set"] is True
     assert data["configured"] is True
@@ -289,6 +298,13 @@ def test_ai_settings_update_never_returns_the_key(client: TestClient) -> None:
     assert kept.status_code == 200, kept.text
     assert kept.json()["api_key_set"] is True
     assert kept.json()["configured"] is True
+    assert kept.json()["dashboard_system_prompt"] == "دستور دلخواه داشبورد"
+
+    # An empty prompt restores the built-in default.
+    reset = client.put(SETTINGS_URL, json={"dashboard_system_prompt": "  "})
+    assert reset.status_code == 200, reset.text
+    assert "داشبورد مدیریتی" in reset.json()["dashboard_system_prompt"]
+    assert reset.json()["product_system_prompt"] == "دستور دلخواه کالا"
 
 
 def test_ai_settings_empty_endpoint_fields_fall_back_to_defaults(client: TestClient) -> None:
@@ -315,6 +331,7 @@ def test_ai_settings_reject_invalid_values(client: TestClient) -> None:
     login_owner(client)
     assert client.put(SETTINGS_URL, json={"base_url": "not-a-url"}).status_code == 422
     assert client.put(SETTINGS_URL, json={"base_url": "ftp://ai.test/v1"}).status_code == 422
+    assert client.put(SETTINGS_URL, json={"product_system_prompt": "x" * 20_001}).status_code == 422
 
 
 # ── Connection test ─────────────────────────────────────────
@@ -570,3 +587,34 @@ def test_ai_stream_does_not_retry_after_partial_content(
             list(AIService(session).stream([{"role": "user", "content": "سلام"}]).chunks)
     # A partial answer must not be duplicated by a retry.
     assert len(attempts) == 1
+
+
+def test_analysis_route_uses_saved_system_prompt(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.ai import AIStream
+
+    login_owner(client)
+    saved = client.put(
+        SETTINGS_URL,
+        json={
+            "base_url": "https://ai.test/v1",
+            "api_key": "sk-test",
+            "model_id": "test-model",
+            "dashboard_system_prompt": "دستور سیاستی داشبورد",
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    captured: dict[str, str] = {}
+
+    def fake_stream(
+        _self: object, messages: list[dict[str, str]], *, system_prompt: str = ""
+    ) -> AIStream:
+        captured["system_prompt"] = system_prompt
+        return AIStream(model="test-model", chunks=iter(["پاسخ"]))
+
+    monkeypatch.setattr("app.services.ai.AIService.stream", fake_stream)
+
+    response = client.post("/api/v1/ai/dashboard/analysis")
+    assert response.status_code == 200, response.text
+    assert captured["system_prompt"] == "دستور سیاستی داشبورد"

@@ -71,7 +71,7 @@ export function SettingsOverview() {
         href="/settings/ai"
         icon={Sparkles}
         title="هوش مصنوعی"
-        description="اتصال به سرویس OpenAI-compatible، کلید API و مدل"
+        description="اتصال به سرویس OpenAI-compatible، کلید API، مدل و دستورهای سیستمی تحلیل‌ها"
         summary="زیرساخت مشترک دستیار هوشمند و سایر قابلیت‌های مبتنی بر مدل"
       />
       <SettingsOverviewCard

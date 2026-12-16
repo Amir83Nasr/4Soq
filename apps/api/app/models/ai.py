@@ -1,6 +1,6 @@
 """AI provider configuration — management-managed OpenAI-compatible endpoint."""
 
-from sqlalchemy import Integer, String
+from sqlalchemy import Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -23,3 +23,6 @@ class AIConfig(Base):
     base_url: Mapped[str] = mapped_column(String(512), nullable=False, default="")
     api_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     model_id: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    product_system_prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    dashboard_system_prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    report_system_prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")

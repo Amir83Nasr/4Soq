@@ -9,10 +9,21 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+AI_ANALYSIS_PROMPT_MAX_LENGTH = 20_000
+
 
 class AISettingsOut(BaseModel):
     base_url: str = Field(description="Effective OpenAI-compatible API base URL.")
     model_id: str = Field(description="Effective model id sent with every request.")
+    product_system_prompt: str = Field(
+        description="Effective system prompt for product analysis (stored or built-in default)."
+    )
+    dashboard_system_prompt: str = Field(
+        description="Effective system prompt for dashboard analysis (stored or built-in default)."
+    )
+    report_system_prompt: str = Field(
+        description="Effective system prompt for report analysis (stored or built-in default)."
+    )
     api_key_set: bool = Field(description="True when an API key is stored.")
     configured: bool = Field(
         description="True when base URL, model id, and API key are all available."
@@ -51,6 +62,21 @@ class AISettingsIn(BaseModel):
         max_length=255,
         description="Model id, e.g. gapgpt-deepseek-v4.1-flash.",
     )
+    product_system_prompt: str | None = Field(
+        default=None,
+        max_length=AI_ANALYSIS_PROMPT_MAX_LENGTH,
+        description="Product-analysis system prompt; an empty string restores the default.",
+    )
+    dashboard_system_prompt: str | None = Field(
+        default=None,
+        max_length=AI_ANALYSIS_PROMPT_MAX_LENGTH,
+        description="Dashboard-analysis system prompt; an empty string restores the default.",
+    )
+    report_system_prompt: str | None = Field(
+        default=None,
+        max_length=AI_ANALYSIS_PROMPT_MAX_LENGTH,
+        description="Report-analysis system prompt; an empty string restores the default.",
+    )
 
     @field_validator("base_url")
     @classmethod
@@ -75,6 +101,13 @@ class AISettingsIn(BaseModel):
     @field_validator("model_id")
     @classmethod
     def strip_model_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip()
+
+    @field_validator("product_system_prompt", "dashboard_system_prompt", "report_system_prompt")
+    @classmethod
+    def strip_analysis_prompt(cls, value: str | None) -> str | None:
         if value is None:
             return None
         return value.strip()

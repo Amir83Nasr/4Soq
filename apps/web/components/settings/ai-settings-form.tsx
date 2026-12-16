@@ -8,16 +8,20 @@ import { Button } from "@workspace/ui/primitives/button"
 import { Input } from "@workspace/ui/primitives/input"
 import { Spinner } from "@workspace/ui/primitives/spinner"
 import { toast } from "@workspace/ui/primitives/sonner"
+import { Textarea } from "@workspace/ui/primitives/textarea"
 
 import { api, type AISettings } from "@/lib/api"
 
 const TEST_PROMPT = "سلام! در یک جمله کوتاه بگو آماده‌ای."
 
-/** AI connection editor for management accounts. */
+/** AI connection and per-analysis system-prompt editor for management accounts. */
 export function AISettingsForm() {
   const [baseUrl, setBaseUrl] = useState("")
   const [apiKey, setApiKey] = useState("")
   const [modelId, setModelId] = useState("")
+  const [productPrompt, setProductPrompt] = useState("")
+  const [dashboardPrompt, setDashboardPrompt] = useState("")
+  const [reportPrompt, setReportPrompt] = useState("")
   const [apiKeySet, setApiKeySet] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -26,6 +30,9 @@ export function AISettingsForm() {
   function apply(data: AISettings) {
     setBaseUrl(data.base_url ?? "")
     setModelId(data.model_id ?? "")
+    setProductPrompt(data.product_system_prompt ?? "")
+    setDashboardPrompt(data.dashboard_system_prompt ?? "")
+    setReportPrompt(data.report_system_prompt ?? "")
     setApiKeySet(data.api_key_set)
     setApiKey("")
   }
@@ -58,6 +65,9 @@ export function AISettingsForm() {
         base_url: baseUrl.trim(),
         api_key: apiKey === "" ? null : apiKey,
         model_id: modelId.trim(),
+        product_system_prompt: productPrompt,
+        dashboard_system_prompt: dashboardPrompt,
+        report_system_prompt: reportPrompt,
       })
       apply(data)
       toast.success("تنظیمات هوش مصنوعی ذخیره شد.")
@@ -142,6 +152,65 @@ export function AISettingsForm() {
             aria-label="کلید API هوش مصنوعی"
             className="h-11 sm:h-9"
           />
+        </label>
+      </div>
+      <div className="flex flex-col gap-2 border-t border-border/70 pt-4">
+        <h2 className="text-sm font-semibold">
+          دستورهای سیستمی تحلیل‌های هوش مصنوعی
+        </h2>
+        <p className="text-xs leading-6 text-muted-foreground">
+          هر بخش متن جداگانه خود را به‌عنوان System Prompt به مدل می‌فرستد. خالی
+          گذاشتن هر فیلد، متن پیش‌فرض آن بخش را برمی‌گرداند.
+        </p>
+      </div>
+      <div className="grid gap-3">
+        <label className="flex flex-col gap-1.5">
+          <span className="text-sm font-medium">دستور سیستمی تحلیل کالا</span>
+          <Textarea
+            dir="rtl"
+            rows={8}
+            value={productPrompt}
+            onChange={(e) => setProductPrompt(e.target.value)}
+            aria-label="دستور سیستمی تحلیل کالا"
+            className="min-h-44 text-xs leading-6"
+          />
+          <span className="text-xs text-muted-foreground">
+            برای تحلیل یک کالای خاص: فروش، موجودی، خرید، قیمت و رقبا.
+          </span>
+        </label>
+        <label className="flex flex-col gap-1.5">
+          <span className="text-sm font-medium">
+            دستور سیستمی تحلیل داشبورد
+          </span>
+          <Textarea
+            dir="rtl"
+            rows={8}
+            value={dashboardPrompt}
+            onChange={(e) => setDashboardPrompt(e.target.value)}
+            aria-label="دستور سیستمی تحلیل داشبورد"
+            className="min-h-44 text-xs leading-6"
+          />
+          <span className="text-xs text-muted-foreground">
+            برای تحلیل کلی فروش، خرید، جریان نقدی، موجودی و بازار در بازه
+            انتخابی.
+          </span>
+        </label>
+        <label className="flex flex-col gap-1.5">
+          <span className="text-sm font-medium">
+            دستور سیستمی تحلیل گزارش خرید و فروش
+          </span>
+          <Textarea
+            dir="rtl"
+            rows={8}
+            value={reportPrompt}
+            onChange={(e) => setReportPrompt(e.target.value)}
+            aria-label="دستور سیستمی تحلیل گزارش خرید و فروش"
+            className="min-h-44 text-xs leading-6"
+          />
+          <span className="text-xs text-muted-foreground">
+            برای تحلیل گزارش فیلترشده فروش یا خرید با مدل‌ها، دسته‌بندی‌ها و محصولات
+            کلیدی.
+          </span>
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-3">

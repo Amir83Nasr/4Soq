@@ -283,6 +283,9 @@ export interface ParsinaConnectionUpdate {
 export interface AISettings {
   base_url: string
   model_id: string
+  product_system_prompt: string
+  dashboard_system_prompt: string
+  report_system_prompt: string
   api_key_set: boolean
   configured: boolean
 }
@@ -292,6 +295,10 @@ export interface AISettingsUpdate {
   /** Empty string keeps the stored key. */
   api_key?: string | null
   model_id?: string
+  /** Empty string restores the built-in default prompt. */
+  product_system_prompt?: string
+  dashboard_system_prompt?: string
+  report_system_prompt?: string
 }
 
 export interface AITestResult {
