@@ -14,6 +14,7 @@ import {
   GENERIC_ERROR_MESSAGE,
   api,
   type CardexPeriodKey,
+  type CatalogSection,
   type DashboardActivity,
   type DashboardAnalysisFilters,
   type DashboardOverview,
@@ -27,6 +28,7 @@ import {
 import { DashboardAIAnalysis } from "./dashboard-ai-analysis"
 import { DashboardAlerts } from "./dashboard-alerts"
 import { DashboardCategoryChart } from "./dashboard-category-chart"
+import { DashboardPdfExport } from "./dashboard-pdf-export"
 import { DashboardTrendChart } from "./dashboard-trend-chart"
 
 const DEFAULT_PERIOD: CardexPeriodKey = "7_days"
@@ -74,10 +76,12 @@ export function DashboardActivitySection({
   overview,
   threshold,
   canManage,
+  breakdown,
 }: {
   overview: DashboardOverview
   threshold: number
   canManage: boolean
+  breakdown: CatalogSection[]
 }) {
   const [period, setPeriod] = useState<CardexPeriodKey>(DEFAULT_PERIOD)
   const [customRange, setCustomRange] = useState<CustomRange | null>(null)
@@ -148,6 +152,14 @@ export function DashboardActivitySection({
             defaultPeriod={DEFAULT_PERIOD}
             ariaLabel="بازه زمانی داشبورد"
             triggerClassName="h-11 w-full sm:h-8 sm:w-auto sm:min-w-40"
+          />
+          <DashboardPdfExport
+            periodLabel={periodLabel}
+            overview={overview}
+            activity={activity}
+            breakdown={breakdown}
+            threshold={threshold}
+            disabled={!analysisReady || loading}
           />
           {analysisReady ? (
             <DashboardAIAnalysis

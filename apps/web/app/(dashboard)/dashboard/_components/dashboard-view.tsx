@@ -155,18 +155,15 @@ export function DashboardView() {
             <TabsTrigger value="activity">خرید و فروش</TabsTrigger>
             <TabsTrigger value="store">وضعیت کالاها</TabsTrigger>
           </TabsList>
-          <TabsContent value="activity" keepMounted className="pt-2">
+          <TabsContent value="activity" className="pt-2">
             <DashboardActivitySection
               overview={overview}
               threshold={threshold}
               canManage={canManage}
+              breakdown={breakdown ?? []}
             />
           </TabsContent>
-          <TabsContent
-            value="store"
-            keepMounted
-            className="flex flex-col gap-4 pt-2"
-          >
+          <TabsContent value="store" className="flex flex-col gap-4 pt-2">
             <p className="text-xs text-muted-foreground">
               آمار موجودی، همگام‌سازی و ترکیب بخش‌ها
             </p>
