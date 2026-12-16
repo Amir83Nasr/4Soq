@@ -133,12 +133,9 @@ export function DashboardActivitySection({
   return (
     <section className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">فروش و خرید</h2>
-          <p className="text-xs text-muted-foreground">
-            جمع عملکرد در بازه انتخابی و ترکیب فروش بخش‌ها
-          </p>
-        </div>
+        <p className="text-xs text-muted-foreground">
+          جمع عملکرد در بازه انتخابی و ترکیب فروش بخش‌ها
+        </p>
         <div className="flex flex-wrap items-center gap-2">
           <PeriodRangePicker
             periods={periods}

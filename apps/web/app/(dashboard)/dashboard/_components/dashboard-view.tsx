@@ -8,6 +8,12 @@ import { EmptyState, ErrorState } from "@workspace/ui/feedback/state"
 import { Button, buttonVariants } from "@workspace/ui/primitives/button"
 import { Card, CardContent } from "@workspace/ui/primitives/card"
 import { Skeleton } from "@workspace/ui/primitives/skeleton"
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@workspace/ui/primitives/tabs"
 
 import {
   api,
@@ -144,26 +150,33 @@ export function DashboardView() {
           }
         />
       ) : (
-        <div className="flex flex-col gap-6">
-          <DashboardActivitySection
-            overview={overview}
-            threshold={threshold}
-            canManage={canManage}
-          />
-          <section className="flex flex-col gap-4">
-            <div>
-              <h2 className="text-lg font-semibold">وضعیت فروشگاه</h2>
-              <p className="text-xs text-muted-foreground">
-                آمار موجودی، همگام‌سازی و ترکیب بخش‌ها
-              </p>
-            </div>
+        <Tabs defaultValue="activity">
+          <TabsList aria-label="بخش‌های داشبورد">
+            <TabsTrigger value="activity">خرید و فروش</TabsTrigger>
+            <TabsTrigger value="store">وضعیت کالاها</TabsTrigger>
+          </TabsList>
+          <TabsContent value="activity" keepMounted className="pt-2">
+            <DashboardActivitySection
+              overview={overview}
+              threshold={threshold}
+              canManage={canManage}
+            />
+          </TabsContent>
+          <TabsContent
+            value="store"
+            keepMounted
+            className="flex flex-col gap-4 pt-2"
+          >
+            <p className="text-xs text-muted-foreground">
+              آمار موجودی، همگام‌سازی و ترکیب بخش‌ها
+            </p>
             <SyncStatusCards parsina={parsina} competitor={competitor} />
             <DashboardKpis overview={overview} threshold={threshold} />
             {breakdown && breakdown.some((s) => s.items > 0) ? (
               <CatalogBreakdown sections={breakdown} />
             ) : null}
-          </section>
-        </div>
+          </TabsContent>
+        </Tabs>
       )}
     </>
   )
