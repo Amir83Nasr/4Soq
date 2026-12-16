@@ -407,14 +407,26 @@
    scroll frame), which makes the toggle visibly laggy. */
 
 @media (max-width: 767px) {
-  button:not(.h-10):not(.h-11):not(.min-h-11):not(.size-10):not(.size-11),
+  /* Sonner's 20px round toast close button is excluded: the 44px min-height
+     stretched it into an oval. */
+  button:not(.h-10):not(.h-11):not(.min-h-11):not(.size-10):not(.size-11):not(
+      [data-close-button]
+    ),
   a[data-slot="button"]:not(.h-10):not(.h-11):not(.min-h-11):not(.size-10):not(
       .size-11
-    ),
+    ):not([data-close-button]),
   [role="button"]:not(.h-10):not(.h-11):not(.min-h-11):not(.size-10):not(
       .size-11
-    ) {
+    ):not([data-close-button]) {
     min-height: 44px;
+  }
+  /* Icon-size buttons get the same 44px minimum on both axes: without the
+     matching min-width they stretch to 32/36px wide × 44px tall and round
+     (close) buttons stop being circular on mobile. */
+  button:is(.size-6, .size-7, .size-8, .size-9),
+  a[data-slot="button"]:is(.size-6, .size-7, .size-8, .size-9),
+  [role="button"]:is(.size-6, .size-7, .size-8, .size-9) {
+    min-width: 44px;
   }
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(
       [type="hidden"]
