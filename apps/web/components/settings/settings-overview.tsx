@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { PackageMinus, Palette, RefreshCw, Sparkles } from "lucide-react"
+import { PackageMinus, Palette, RefreshCw, Sigma, Sparkles } from "lucide-react"
 
 import { formatPersianNumber } from "@workspace/ui/lib/number"
 
@@ -71,8 +71,15 @@ export function SettingsOverview() {
         href="/settings/ai"
         icon={Sparkles}
         title="هوش مصنوعی"
-        description="اتصال به سرویس OpenAI-compatible، کلید API، مدل و دستور سیستمی"
+        description="اتصال به سرویس OpenAI-compatible، کلید API و مدل"
         summary="زیرساخت مشترک دستیار هوشمند و سایر قابلیت‌های مبتنی بر مدل"
+      />
+      <SettingsOverviewCard
+        href="/settings/pricing"
+        icon={Sigma}
+        title="قیمت‌گذاری"
+        description="وزن منابع قیمت و نحوه محاسبه قیمت پیشنهادی کالاها"
+        summary="روش تعیین قیمت پیشنهادی را تنظیم کنید"
       />
     </div>
   )

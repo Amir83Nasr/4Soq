@@ -1,15 +1,21 @@
 "use client"
 
+import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import {
   ChartColumn,
+  ChevronDown,
   ClipboardList,
   Database,
   LayoutDashboard,
   Package,
+  PackageMinus,
+  Palette,
+  RefreshCw,
   Settings,
   Sigma,
+  Sparkles,
   UsersRound,
   X,
   type LucideIcon,
@@ -25,6 +31,9 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
   useSidebar,
 } from "@workspace/ui/primitives/sidebar"
 import { Badge } from "@workspace/ui/primitives/badge"
@@ -40,6 +49,8 @@ type NavItem = {
   // Omitted until the module has a route; rendered as a "coming soon" entry.
   href?: string
   ownerOnly?: boolean
+  // Submenu entries turn the item into a collapsible group instead of a link.
+  children?: { href: string; label: string; icon: LucideIcon }[]
 }
 
 type NavGroup = {
@@ -57,26 +68,23 @@ const NAV: NavGroup[] = [
         icon: LayoutDashboard,
       },
       { href: "/products", label: "محصولات", icon: Package },
-    ],
-  },
-  {
-    group: "فروش",
-    items: [
       { href: "/sales-plans", label: "پلن‌های فروش", icon: ClipboardList },
+      { href: "/reports", label: "گزارش‌ها", icon: ChartColumn },
     ],
-  },
-  {
-    group: "گزارش‌گیری",
-    items: [{ href: "/reports", label: "گزارش‌ها", icon: ChartColumn }],
   },
   {
     group: "سیستم",
     items: [
-      { href: "/settings", label: "تنظیمات", icon: Settings },
       {
-        href: "/pricing",
-        label: "قیمت‌گذاری",
-        icon: Sigma,
+        label: "تنظیمات",
+        icon: Settings,
+        children: [
+          { href: "/settings/sync", label: "همگام‌سازی", icon: RefreshCw },
+          { href: "/settings/inventory", label: "انبار", icon: PackageMinus },
+          { href: "/settings/appearance", label: "نمایش", icon: Palette },
+          { href: "/settings/ai", label: "هوش مصنوعی", icon: Sparkles },
+          { href: "/settings/pricing", label: "قیمت‌گذاری", icon: Sigma },
+        ],
       },
       {
         href: "/backup",
@@ -90,7 +98,8 @@ const NAV: NavGroup[] = [
 ]
 
 function isLinkActive(href: string, pathname: string) {
-  return href === "/dashboard"
+  // Overview links stay exact so /settings does not light up on a subpage.
+  return href === "/dashboard" || href === "/settings"
     ? pathname === href
     : pathname === href || pathname.startsWith(`${href}/`)
 }
@@ -108,6 +117,15 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
     }))
     .filter((group) => group.items.length > 0)
 
+  const [settingsOpen, setSettingsOpen] = useState(
+    pathname.startsWith("/settings")
+  )
+
+  // Deep links and breadcrumbs into a settings subpage reopen the group.
+  useEffect(() => {
+    if (pathname.startsWith("/settings")) setSettingsOpen(true)
+  }, [pathname])
+
   const closeMobileSidebar = () => {
     if (isMobile) setOpenMobile(false)
   }
@@ -123,7 +141,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
       <SidebarHeader>
         {/* Desktop: full brand lockup with subtitle. Hidden on mobile. */}
         <div className="hidden items-center gap-2.5 px-0 py-1 transition-[gap] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] group-data-[collapsible=icon]:gap-0 motion-reduce:transition-none md:flex">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-primary via-primary to-primary/65 text-lg font-black text-primary-foreground shadow-sm ring-1 ring-foreground/10">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-linear-to-br from-primary via-primary to-primary/65 text-lg font-black text-primary-foreground shadow-sm ring-1 ring-foreground/10">
             چ
           </span>
           <span className="sidebar-collapse-label flex min-w-0 flex-col gap-0.5">
@@ -173,7 +191,62 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
             <SidebarGroupLabel>{entry.group}</SidebarGroupLabel>
             <SidebarMenu>
               {entry.items.map((item) =>
-                item.href ? (
+                item.children ? (
+                  <SidebarMenuItem key={item.label}>
+                    <SidebarMenuButton
+                      render={
+                        <button
+                          type="button"
+                          aria-expanded={settingsOpen}
+                          onClick={() => setSettingsOpen((open) => !open)}
+                        >
+                          <item.icon className="sidebar-collapse-icon" />
+                          <span className="sidebar-collapse-label">
+                            {item.label}
+                          </span>
+                          <ChevronDown
+                            className={`sidebar-collapse-fade ms-auto size-4 transition-[rotate] duration-200 ${
+                              settingsOpen ? "rotate-180" : ""
+                            } motion-reduce:transition-none`}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      }
+                      tooltip={item.label}
+                      isActive={item.children.some((child) =>
+                        isLinkActive(child.href, pathname)
+                      )}
+                    />
+                    <div
+                      className="sidebar-submenu-grid"
+                      data-open={settingsOpen}
+                    >
+                      <div>
+                        <SidebarMenuSub>
+                          {item.children.map((child) => (
+                            <SidebarMenuSubItem key={child.href}>
+                              <SidebarMenuSubButton
+                                render={
+                                  <Link
+                                    href={child.href}
+                                    onClick={closeMobileSidebar}
+                                  >
+                                    <child.icon
+                                      className="sidebar-collapse-icon"
+                                      aria-hidden="true"
+                                    />
+                                    <span>{child.label}</span>
+                                  </Link>
+                                }
+                                isActive={isLinkActive(child.href, pathname)}
+                              />
+                            </SidebarMenuSubItem>
+                          ))}
+                        </SidebarMenuSub>
+                      </div>
+                    </div>
+                  </SidebarMenuItem>
+                ) : item.href ? (
                   <SidebarMenuItem key={item.href}>
                     <SidebarMenuButton
                       render={
