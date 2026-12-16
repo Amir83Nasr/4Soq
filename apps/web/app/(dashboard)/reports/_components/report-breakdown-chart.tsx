@@ -16,15 +16,19 @@ import { Price } from "@workspace/ui/persian/price"
 
 import type { ReportBreakdownRow, ReportKind } from "@/lib/api"
 
-// The shared chart palette has five slots; extra models fold into one bucket
-// instead of reusing a hue.
-const MAX_SERIES = 5
-const OTHER_MODEL_LABEL = "سایر مدل‌ها"
+// Every model gets its own series, in the shared chart palette (--chart-1..10).
+const CHART_COLOR_COUNT = 10
 
 type ModelSeries = {
   key: string
   label: string
   color: string
+  total: number
+  percent: number
+}
+
+type CategoryTotal = {
+  category: string
   total: number
   percent: number
 }
@@ -44,31 +48,15 @@ function buildChart(rows: ReportBreakdownRow[]) {
       totalB - totalA || nameA.localeCompare(nameB, "fa")
   )
 
-  const folded = new Set<string>()
-  let modelSeries: [string, number][]
-  if (orderedModels.length <= MAX_SERIES) {
-    modelSeries = orderedModels
-  } else {
-    const kept = orderedModels.slice(0, MAX_SERIES - 1)
-    const rest = orderedModels.slice(MAX_SERIES - 1)
-    for (const [model] of rest) folded.add(model)
-    modelSeries = [
-      ...kept,
-      [OTHER_MODEL_LABEL, rest.reduce((sum, [, amount]) => sum + amount, 0)],
-    ]
-  }
-
-  const bucketOf = (model: string) =>
-    folded.has(model) ? OTHER_MODEL_LABEL : model
   const seriesKeys = new Map<string, string>()
-  modelSeries.forEach(([model], index) => {
+  orderedModels.forEach(([model], index) => {
     seriesKeys.set(model, `model${index}`)
   })
 
   const categoryTotals = new Map<string, number>()
   const cells = new Map<string, Map<string, number>>()
   for (const row of positive) {
-    const key = seriesKeys.get(bucketOf(row.model))
+    const key = seriesKeys.get(row.model)
     if (!key) continue
     categoryTotals.set(
       row.category,
@@ -85,29 +73,35 @@ function buildChart(rows: ReportBreakdownRow[]) {
   )
   if (grandTotal <= 0) return null
 
-  const series: ModelSeries[] = modelSeries.map(([model, total], index) => ({
+  const series: ModelSeries[] = orderedModels.map(([model, total], index) => ({
     key: `model${index}`,
     label: toPersianDigits(model),
-    color: `var(--chart-${index + 1})`,
+    color: `var(--chart-${(index % CHART_COLOR_COUNT) + 1})`,
     total,
     percent: Math.round((total / grandTotal) * 1000) / 10,
   }))
 
-  const data: ChartPoint[] = [...categoryTotals.entries()]
-    .sort(
-      ([nameA, totalA], [nameB, totalB]) =>
-        totalB - totalA || nameA.localeCompare(nameB, "fa")
-    )
-    .map(([category]) => {
-      const point: ChartPoint = { category }
-      const byCategory = cells.get(category)
-      for (const item of series) {
-        point[item.key] = byCategory?.get(item.key) ?? 0
-      }
-      return point
+  const orderedCategories = [...categoryTotals.entries()].sort(
+    ([nameA, totalA], [nameB, totalB]) =>
+      totalB - totalA || nameA.localeCompare(nameB, "fa")
+  )
+  const categories: CategoryTotal[] = orderedCategories.map(
+    ([category, total]) => ({
+      category,
+      total,
+      percent: Math.round((total / grandTotal) * 1000) / 10,
     })
+  )
+  const data: ChartPoint[] = orderedCategories.map(([category]) => {
+    const point: ChartPoint = { category }
+    const byCategory = cells.get(category)
+    for (const item of series) {
+      point[item.key] = byCategory?.get(item.key) ?? 0
+    }
+    return point
+  })
 
-  return { data, series }
+  return { data, series, categories }
 }
 
 /** Stacked amount split per catalog category and sale/purchase model. */
@@ -127,6 +121,10 @@ export function ReportBreakdownChart({
         <CardTitle>
           نمودار {noun} بر اساس دسته‌بندی کالا و مدل {noun}
         </CardTitle>
+        <p className="text-xs leading-5 text-muted-foreground">
+          ارتفاع هر ستون ترکیب مدل‌های {noun} در همان دسته‌بندی را نشان می‌دهد؛
+          مبلغ کل هر دسته‌بندی در پایین آمده است.
+        </p>
       </CardHeader>
       <CardContent>
         {chart === null ? (
@@ -150,6 +148,7 @@ export function ReportBreakdownChart({
                 data={chart.data}
                 margin={{ top: 12, right: 8, left: 8, bottom: 0 }}
                 barCategoryGap="30%"
+                stackOffset="expand"
               >
                 <CartesianGrid vertical={false} />
                 <XAxis
@@ -159,6 +158,7 @@ export function ReportBreakdownChart({
                   tickMargin={8}
                   fontSize={10}
                   interval={0}
+                  reversed
                 />
                 <ChartTooltip
                   cursor={false}
@@ -179,7 +179,7 @@ export function ReportBreakdownChart({
                               >
                                 <span
                                   aria-hidden="true"
-                                  className="size-2 shrink-0 rounded-[2px]"
+                                  className="size-2 shrink-0 rounded-xs"
                                   style={{ backgroundColor: item.color }}
                                 />
                                 <span className="text-muted-foreground">
@@ -210,12 +210,28 @@ export function ReportBreakdownChart({
                 ))}
               </BarChart>
             </ChartContainer>
+            <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {chart.categories.map((item) => (
+                <li
+                  key={item.category}
+                  className="flex flex-col gap-0.5 rounded-xl border border-border/60 bg-muted/30 px-2.5 py-1.5 text-xs"
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="font-medium">{item.category}</span>
+                    <span className="shrink-0 text-muted-foreground">
+                      <PersianNumber value={item.percent} />٪
+                    </span>
+                  </span>
+                  <Price value={item.total} className="font-medium" />
+                </li>
+              ))}
+            </ul>
             <ul className="grid gap-2 sm:grid-cols-2">
               {chart.series.map((item) => (
                 <li key={item.key} className="flex items-center gap-2 text-xs">
                   <span
                     aria-hidden="true"
-                    className="size-2 shrink-0 rounded-[2px]"
+                    className="size-2 shrink-0 rounded-xs"
                     style={{ backgroundColor: item.color }}
                   />
                   <span className="min-w-0 flex-1 truncate">{item.label}</span>
