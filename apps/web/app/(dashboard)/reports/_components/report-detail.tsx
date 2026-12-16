@@ -101,12 +101,21 @@ function ReportSkeleton() {
   )
 }
 
-function KpiCard({ label, value }: { label: string; value: React.ReactNode }) {
+function KpiCard({
+  label,
+  value,
+  hint,
+}: {
+  label: string
+  value: React.ReactNode
+  hint?: string
+}) {
   return (
     <Card>
       <CardContent className="flex flex-col gap-1 px-4 py-3.5 sm:px-5 sm:py-4">
         <p className="text-sm text-muted-foreground">{label}</p>
         <div className="text-xl font-bold sm:text-2xl">{value}</div>
+        {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
       </CardContent>
     </Card>
   )
@@ -207,7 +216,9 @@ function ProductTable({ report }: { report: ReportOut }) {
         <TableRow>
           <TableHead>کالا</TableHead>
           <TableHead className="text-center">کد کالا</TableHead>
-          <TableHead>تعداد</TableHead>
+          <TableHead>
+            {report.kind === "sale" ? "تعداد فروخته‌شده" : "تعداد خریداری‌شده"}
+          </TableHead>
           <TableHead>مبلغ</TableHead>
           <TableHead>تعداد فاکتور</TableHead>
           <TableHead>سهم مبلغ</TableHead>
@@ -501,16 +512,23 @@ export function ReportDetail({
               value={<Price value={totals?.amount ?? 0} />}
             />
             <KpiCard
-              label={`تعداد ${noun}`}
+              label={
+                kind === "sale"
+                  ? "تعداد اقلام فروخته‌شده"
+                  : "تعداد اقلام خریداری‌شده"
+              }
               value={<PersianNumber value={totals?.quantity ?? 0} />}
+              hint="مجموع تعداد اقلام همه فاکتورها"
             />
             <KpiCard
-              label="تعداد کالا"
+              label="تنوع کالا"
               value={<PersianNumber value={totals?.product_count ?? 0} />}
+              hint="تعداد کالاهای متمایز"
             />
             <KpiCard
               label="تعداد فاکتور"
               value={<PersianNumber value={totals?.invoice_count ?? 0} />}
+              hint="فاکتورهای یکتا"
             />
           </div>
 
