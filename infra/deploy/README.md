@@ -69,6 +69,11 @@ must never contain secret values, private keys, or certificates.
   published, non-draft, non-prerelease tag. State is written only after a
   successful deploy, so failures retry on the next tick. Install with
   `make prod-watch-install` on the host ([ADR 033](../../docs/adr/033-automatic-release-polling-deploy.md)).
+- `scripts/ensure_stack.sh` + `systemd/charsooq-stack.service` and
+  `systemd/charsooq-stack-watch.{service,timer}` — boot-time ensure and a
+  2-minute watchdog that brings the stack (including Caddy) back up when a
+  service is down or unhealthy. It shares `deploy.sh`'s lock. Install with
+  `make prod-stack-install` on the host ([ADR 055](../../docs/adr/055-keep-production-stack-and-timers-running.md)).
 
 ## Production compose layout
 

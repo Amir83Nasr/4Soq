@@ -526,13 +526,10 @@ container_state() {
 }
 
 healthy_state() {
-  local service="$1" state="$2"
-  # db, api and web all define healthchecks in compose; `running` is not enough.
-  if [ "$service" = "caddy" ]; then
-    [ "$state" = "running" ]
-  else
-    [ "$state" = "healthy" ]
-  fi
+  local state="$2"
+  # Every service, including Caddy, defines a healthcheck in compose;
+  # `running` alone is not enough.
+  [ "$state" = "healthy" ]
 }
 
 step "Verifying service and endpoint health"

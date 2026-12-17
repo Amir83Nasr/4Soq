@@ -12,6 +12,7 @@ SHELL := /bin/bash
 	local-up local-down \
 	prod-config prod-build prod-deploy prod-deploy-simulate prod-pull prod-image-revision \
 	prod-watch-install prod-watch-status prod-watch-stop \
+	prod-stack-install prod-stack-status \
 	prod-watch-hold prod-watch-resume prod-backup \
 	prod-provision prod-migrate prod-bootstrap-owner prod-up prod-ps prod-logs \
 	prod-down prod-caddy-validate tls-validate tls-activate tls-rollback \
@@ -528,17 +529,34 @@ prod-deploy: ## Deploy the newest GitHub Release on the server [VERSION=…] [SS
 # The timer calls deploy.sh; it never runs a CI workflow on the host.
 prod-watch-install: ## Install and enable the 5-minute auto-deploy timer on the server
 	@set -eu; tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
-		sed 's|/opt/charsooq|$(CURDIR)|g' infra/deploy/systemd/charsooq-release-watch.service > "$$tmp/charsooq-release-watch.service"; \
-		cp infra/deploy/systemd/charsooq-release-watch.timer "$$tmp/charsooq-release-watch.timer"; \
-		sudo install -m 0644 "$$tmp/charsooq-release-watch.service" /etc/systemd/system/; \
-		sudo install -m 0644 "$$tmp/charsooq-release-watch.timer" /etc/systemd/system/
+		for unit in charsooq-release-watch.service charsooq-release-watch.timer; do \
+			sed 's|/opt/charsooq|$(CURDIR)|g' "infra/deploy/systemd/$$unit" > "$$tmp/$$unit"; \
+			sudo install -m 0644 "$$tmp/$$unit" /etc/systemd/system/; \
+		done
 	sudo systemctl daemon-reload
 	sudo systemctl enable --now charsooq-release-watch.timer
+	sudo systemctl restart charsooq-release-watch.timer
 	@echo "auto-deploy timer enabled from $(CURDIR); check: make prod-watch-status"
 
 prod-watch-status: ## Show auto-deploy timer status and recent agent log
 	sudo systemctl status charsooq-release-watch.timer --no-pager || true
 	sudo journalctl -u charsooq-release-watch.service -n 30 --no-pager
+
+prod-stack-install: ## Install boot-time stack ensure and the 2-minute Caddy/stack watchdog
+	@set -eu; tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
+		for unit in charsooq-stack.service charsooq-stack-watch.service charsooq-stack-watch.timer; do \
+			sed 's|/opt/charsooq|$(CURDIR)|g' "infra/deploy/systemd/$$unit" > "$$tmp/$$unit"; \
+			sudo install -m 0644 "$$tmp/$$unit" /etc/systemd/system/; \
+		done
+	sudo systemctl daemon-reload
+	sudo systemctl enable --now charsooq-stack-watch.timer
+	sudo systemctl restart charsooq-stack-watch.timer
+	sudo systemctl enable --now charsooq-stack.service
+	@echo "stack watchdog enabled from $(CURDIR); check: make prod-stack-status"
+
+prod-stack-status: ## Show stack watchdog timer and recent ensure log
+	sudo systemctl status charsooq-stack-watch.timer --no-pager || true
+	sudo journalctl -u charsooq-stack-watch.service -n 30 --no-pager
 
 prod-watch-stop: ## Disable the auto-deploy timer (keeps manual prod-deploy working)
 	sudo systemctl disable --now charsooq-release-watch.timer

@@ -225,6 +225,18 @@ services:
       - caddy_config:/config
     networks:
       - proxy
+    # Liveness of the listening socket, independent of the site response: the
+    # stack watchdog restarts Caddy when this reports unhealthy.
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'if [ "$${CHARSOOQ_PUBLIC_SCHEME:-https}" = "http" ]; then p=80; else p=443; fi; nc -z -w 2 127.0.0.1 "$$p"',
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     read_only: true
     tmpfs:
       - /tmp

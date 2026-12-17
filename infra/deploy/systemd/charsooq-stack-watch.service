@@ -1,0 +1,11 @@
+[Unit]
+Description=Charsooq Production stack watchdog (Caddy and services)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Environment=CHARSOOQ_ENV_FILE=/etc/charsooq/production.env
+Environment=CHARSOOQ_COMPOSE_FILE=/opt/charsooq/compose.production.yml
+ExecStart=/opt/charsooq/infra/deploy/scripts/ensure_stack.sh

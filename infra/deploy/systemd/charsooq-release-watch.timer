@@ -3,7 +3,11 @@ Description=Check for a new Charsooq GitHub Release every 5 minutes
 
 [Timer]
 OnBootSec=2min
-OnUnitActiveSec=5min
+# Wall-clock schedule: OnUnitActiveSec can stop rescheduling after a manual
+# start or a long uptime on some hosts; OnCalendar+Persistent always fires
+# every 5 minutes and catches up once after downtime.
+OnCalendar=*:0/5
+Persistent=true
 AccuracySec=30s
 Unit=charsooq-release-watch.service
 
