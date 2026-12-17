@@ -71,8 +71,8 @@ export function CopyButton({
       disabled={disabled}
       data-copied={copied ? "true" : undefined}
       className={cn(
-        "transition-[color,background-color,border-color,box-shadow,transform] duration-200",
-        "data-[copied=true]:scale-[1.03] data-[copied=true]:border-emerald-500/50 data-[copied=true]:bg-emerald-500/12 data-[copied=true]:text-emerald-700 dark:data-[copied=true]:border-emerald-400/40 dark:data-[copied=true]:bg-emerald-400/15 dark:data-[copied=true]:text-emerald-300",
+        "transition-[color,background-color,border-color,box-shadow] duration-200",
+        "data-[copied=true]:border-emerald-500/50 data-[copied=true]:bg-emerald-500/12 data-[copied=true]:text-emerald-700 dark:data-[copied=true]:border-emerald-400/40 dark:data-[copied=true]:bg-emerald-400/15 dark:data-[copied=true]:text-emerald-300",
         className
       )}
     >
