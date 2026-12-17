@@ -11,9 +11,11 @@
 # its version tag is resolved to two immutable digests, and both images must
 # report that version and the release commit before anything changes. The
 # release is published only after CI verified the images (ADR 019), so this is
-# the single all-or-nothing signal the operator needs. Only stale local image
-# references are removed; rollback is the same command with the previous version
-# tag, which pulls that digest from the registry again.
+# the single all-or-nothing signal the operator needs. Images are then pulled,
+# stored, and run by their version tag; the tag must resolve to the released
+# digest (ADR 056). Only the current version tag and its image are kept locally;
+# rollback is the same command with the previous version tag, which pulls that
+# verified digest from the registry again.
 set -euo pipefail
 
 COMPOSE_FILE="${CHARSOOQ_COMPOSE_FILE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/compose.production.yml}"
@@ -381,8 +383,32 @@ else
   CHAHARSOQ_WEB_IMAGE="$(resolve_digest "${CHAHARSOQ_WEB_REPO:-}:$version")"
   fi
 fi
-note "api image   $CHAHARSOQ_API_IMAGE"
-note "web image   $CHAHARSOQ_WEB_IMAGE"
+# The release identity stays the immutable digest from the release body or a
+# pinned env value, but images are pulled, stored, and run by their write-once
+# version tag. The tag must resolve to that exact digest before anything is
+# pulled or replaced (see ADR 056).
+api_expected="$CHAHARSOQ_API_IMAGE"
+web_expected="$CHAHARSOQ_WEB_IMAGE"
+api_repo="${api_expected%@*}"
+web_repo="${web_expected%@*}"
+[ -n "$api_repo" ] && [ -n "$web_repo" ] ||
+  fail "cannot read the image repositories from $api_expected and $web_expected"
+if [ -z "$version" ]; then
+  version="$(image_label "$api_expected" org.opencontainers.image.version || true)"
+  [ -n "$version" ] || fail "cannot determine the release version from $api_expected"
+fi
+case "$version" in
+  v[0-9]*.[0-9]*.[0-9]* | [0-9]*.[0-9]*.[0-9]*) ;;
+  *) fail "unexpected image version '$version'; expected MAJOR.MINOR.PATCH" ;;
+esac
+CHAHARSOQ_API_IMAGE="${api_repo}:${version}"
+CHAHARSOQ_WEB_IMAGE="${web_repo}:${version}"
+[ "$(resolve_digest "$CHAHARSOQ_API_IMAGE")" = "$api_expected" ] ||
+  fail "registry tag $CHAHARSOQ_API_IMAGE does not resolve to the released digest $api_expected"
+[ "$(resolve_digest "$CHAHARSOQ_WEB_IMAGE")" = "$web_expected" ] ||
+  fail "registry tag $CHAHARSOQ_WEB_IMAGE does not resolve to the released digest $web_expected"
+note "api image   $CHAHARSOQ_API_IMAGE ($api_expected)"
+note "web image   $CHAHARSOQ_WEB_IMAGE ($web_expected)"
 export CHAHARSOQ_API_IMAGE CHAHARSOQ_WEB_IMAGE
 
 step "Verifying that both images are from one release"
@@ -403,6 +429,7 @@ if [ -n "$version" ]; then
   fi
 fi
 note "version $api_version, commit $api_revision"
+export CHARSOOQ_RELEASE_VERSION="$api_version"
 
 # ─── DEPLOY ──────────────────────────────────────────────────────────────────
 
@@ -412,14 +439,17 @@ step "Validating the production Compose file"
 step "Pulling the released images"
 "${COMPOSE[@]}" pull api web
 
-# A digest-pinned pull has no tag, so `docker images` would show `none`.
-# Tag the verified release now; older references are removed after the health
-# gate below.
-api_repo="${CHAHARSOQ_API_IMAGE%@*}"
-web_repo="${CHAHARSOQ_WEB_IMAGE%@*}"
-docker tag "$CHAHARSOQ_API_IMAGE" "${api_repo}:${api_version}"
-docker tag "$CHAHARSOQ_WEB_IMAGE" "${web_repo}:${api_version}"
-note "tagged api and web images as ${api_version}"
+# Pull by tag must have produced the released digest locally; otherwise refuse
+# before any container is replaced.
+verify_local_digest() {
+  local ref="$1" expected="$2"
+  docker image inspect "$ref" --format '{{range .RepoDigests}}{{println .}}{{end}}' 2>/dev/null |
+    grep -Fxq "$expected" ||
+    fail "local image $ref does not match the released digest $expected"
+}
+verify_local_digest "$CHAHARSOQ_API_IMAGE" "$api_expected"
+verify_local_digest "$CHAHARSOQ_WEB_IMAGE" "$web_expected"
+note "pulled api and web images by version tag ${version}"
 
 step "Provisioning database roles"
 "${COMPOSE[@]}" run --rm provision
@@ -568,13 +598,20 @@ done
 # stay untouched, so a rollback still resolves and pulls the previous digest.
 # Best effort: a busy image must not fail an otherwise healthy deploy.
 remove_old_release_images() {
-  local repo="$1" keep="$2" ref
-  while IFS= read -r ref; do
-    [ -n "$ref" ] || continue
-    [ "$ref" = "${repo}:${keep}" ] && continue
-    docker rmi "$ref" >/dev/null 2>&1 || note "could not remove ${ref}"
-  done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' \
-    --filter "reference=${repo}" 2>/dev/null || true)
+  local repo="$1" keep="$2" keep_id tag id
+  keep_id="$(docker image inspect "${repo}:${keep}" --format '{{.Id}}' 2>/dev/null || true)"
+  while IFS=$'\t' read -r tag id; do
+    [ -n "$id" ] || continue
+    [ "$tag" = "$keep" ] && continue
+    [ -n "$keep_id" ] && [ "$id" = "$keep_id" ] && continue
+    if [ "$tag" = "<none>" ]; then
+      docker rmi "$id" >/dev/null 2>&1 ||
+        note "could not remove untagged image ${id} from ${repo}"
+    else
+      docker rmi "${repo}:${tag}" >/dev/null 2>&1 ||
+        note "could not remove ${repo}:${tag}"
+    fi
+  done < <(docker image ls "$repo" --format '{{.Tag}}\t{{.ID}}' 2>/dev/null || true)
 }
 remove_old_release_images "$api_repo" "$api_version"
 remove_old_release_images "$web_repo" "$api_version"

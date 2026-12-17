@@ -112,6 +112,8 @@ def _fake_bin(
     env: dict[str, str],
     *,
     digest: str = "",
+    api_digest: str = "",
+    web_digest: str = "",
     api_version: str = "1.2.3",
     web_version: str | None = None,
     api_revision: str = REVISION,
@@ -139,7 +141,9 @@ def _fake_bin(
     curl_log = tmp_path / "curl.log"
     web_version = web_version or api_version
     web_revision = web_revision or api_revision
-    answer_digest = digest or "sha256:" + "1" * 64
+    default_digest = digest or "sha256:" + "1" * 64
+    answer_api_digest = api_digest or default_digest
+    answer_web_digest = web_digest or default_digest
     release = release_json if release_json is not None else _release_json()
     check_message = CHECK_PENDING if migration_pending else CHECK_AT_HEAD
     compose_json = json.dumps({"services": {"db": {"image": db_image}}})
@@ -149,13 +153,37 @@ def _fake_bin(
         def quoted(references: list[str]) -> str:
             return " ".join(f'"{reference}"' for reference in references)
 
+        def entry_id(reference: str) -> str:
+            tag = reference.rsplit(":", 1)[-1]
+            if tag in {api_version, web_version}:
+                return "keep-id"
+            return f"old-{tag}-id"
+
         api_refs = [ref for ref in local_images if "chaharsooq-api" in ref]
         web_refs = [ref for ref in local_images if "chaharsooq-web" in ref]
+        api_tags = [ref.rsplit(":", 1)[-1] for ref in api_refs]
+        web_tags = [ref.rsplit(":", 1)[-1] for ref in web_refs]
+        api_tag_pairs = " ".join(
+            f'"{tag}" "{entry_id(ref)}"' for ref, tag in zip(api_refs, api_tags, strict=True)
+        )
+        web_tag_pairs = " ".join(
+            f'"{tag}" "{entry_id(ref)}"' for ref, tag in zip(web_refs, web_tags, strict=True)
+        )
         image_lines = [
             '  *"image ls"*)',
             '    case "$*" in',
-            f'      *chaharsooq-api*) printf "%s\\n" {quoted(api_refs)} ;;',
-            f'      *) printf "%s\\n" {quoted(web_refs)} ;;',
+            '      *"{{.Tag}}"*)',
+            '        case "$*" in',
+            f"          *chaharsooq-api*) printf '%s\\t%s\\n' {api_tag_pairs} ;;",
+            f"          *) printf '%s\\t%s\\n' {web_tag_pairs} ;;",
+            "        esac",
+            "        ;;",
+            "      *chaharsooq-api*)",
+            f'        printf "%s\\n" {quoted(api_refs)}',
+            "        ;;",
+            "      *)",
+            f'        printf "%s\\n" {quoted(web_refs)}',
+            "        ;;",
             "    esac",
             "    ;;",
         ]
@@ -217,11 +245,27 @@ def _fake_bin(
                 "        esac",
                 "        ;;",
                 "      *)",
-                f'        printf "%s\\n" "{answer_digest}"',
+                '        case "$*" in',
+                "          *chaharsooq-api*)",
+                f'            printf "%s\\n" "{answer_api_digest}"',
+                "            ;;",
+                "          *)",
+                f'            printf "%s\\n" "{answer_web_digest}"',
+                "            ;;",
+                "        esac",
                 "        ;;",
                 "    esac",
                 "    ;;",
                 *image_lines,
+                '  *"image inspect "*"RepoDigests"*)',
+                '    ref="$(printf "%s\\n" "$*" | awk \'{print $3}\')"',
+                '    repo="${ref%:*}"',
+                '    case "$*" in',
+                '      *chaharsooq-api*) printf "%s@%s\\n" "$repo" "' + answer_api_digest + '" ;;',
+                '      *) printf "%s@%s\\n" "$repo" "' + answer_web_digest + '" ;;',
+                "    esac",
+                "    ;;",
+                '  *"image inspect "*"{{.Id}}"*) printf "%s\\n" "keep-id" ;;',
                 '  *"migrate.py --check"*)',
                 check_branch,
                 "    ;;",
@@ -546,9 +590,11 @@ def test_a_tag_deploy_fetches_that_release_and_runs_the_ordered_flow(tmp_path: P
 
 def test_explicit_digest_deploy_skips_github_and_tag_resolution(tmp_path: Path) -> None:
     env = _fixture(tmp_path)
-    docker_log, curl_log = _fake_bin(tmp_path, env)
-    api = "ghcr.io/example/chaharsooq-api@sha256:" + "a" * 64
-    web = "ghcr.io/example/chaharsooq-web@sha256:" + "b" * 64
+    api_digest = "sha256:" + "a" * 64
+    web_digest = "sha256:" + "b" * 64
+    docker_log, curl_log = _fake_bin(tmp_path, env, api_digest=api_digest, web_digest=web_digest)
+    api = "ghcr.io/example/chaharsooq-api@" + api_digest
+    web = "ghcr.io/example/chaharsooq-web@" + web_digest
 
     result = _run([api, web], env)
 
@@ -649,8 +695,10 @@ def test_release_body_digests_are_used_without_repo_or_env_refs(tmp_path: Path) 
         original.replace("CHARSOOQ_GITHUB_REPO=", "CHARSOOQ_GITHUB_REPO_UNUSED="),
         encoding="utf-8",
     )
-    api = "ghcr.io/amir83nasr/chaharsooq-api@sha256:" + "a" * 64
-    web = "ghcr.io/amir83nasr/chaharsooq-web@sha256:" + "b" * 64
+    api_digest = "sha256:" + "a" * 64
+    web_digest = "sha256:" + "b" * 64
+    api = "ghcr.io/amir83nasr/chaharsooq-api@" + api_digest
+    web = "ghcr.io/amir83nasr/chaharsooq-web@" + web_digest
     release = _release_json()
     import json as _json
 
@@ -665,7 +713,13 @@ def test_release_body_digests_are_used_without_repo_or_env_refs(tmp_path: Path) 
     # reinstall the fake with the richer release body
     bin_dir = tmp_path / "bin"
     _shutil.rmtree(bin_dir)
-    _, curl_log = _fake_bin(tmp_path, env, release_json=release)
+    _, curl_log = _fake_bin(
+        tmp_path,
+        env,
+        release_json=release,
+        api_digest=api_digest,
+        web_digest=web_digest,
+    )
 
     result = _run(["v1.2.3"], env)
 
@@ -679,11 +733,13 @@ def test_release_body_digests_are_used_without_repo_or_env_refs(tmp_path: Path) 
 def test_env_file_digests_work_without_github_discovery(tmp_path: Path) -> None:
     """A host without GitHub access can pin both digests in the env file."""
     env = _fixture(tmp_path)
-    docker_log, curl_log = _fake_bin(tmp_path, env)
+    api_digest = "sha256:" + "a" * 64
+    web_digest = "sha256:" + "b" * 64
+    docker_log, curl_log = _fake_bin(tmp_path, env, api_digest=api_digest, web_digest=web_digest)
     env_file = Path(env["CHARSOOQ_ENV_FILE"])
     original = env_file.read_text(encoding="utf-8")
-    api = "ghcr.io/example/chaharsooq-api@sha256:" + "a" * 64
-    web = "ghcr.io/example/chaharsooq-web@sha256:" + "b" * 64
+    api = "ghcr.io/example/chaharsooq-api@" + api_digest
+    web = "ghcr.io/example/chaharsooq-web@" + web_digest
     env_file.write_text(
         original.replace("CHARSOOQ_GITHUB_REPO=", "CHARSOOQ_GITHUB_REPO_UNUSED=")
         + f"CHAHARSOQ_API_IMAGE={api}\nCHAHARSOQ_WEB_IMAGE={web}\n",
@@ -836,7 +892,9 @@ def test_digest_args_are_exported_before_compose_config(tmp_path: Path) -> None:
     """The watch agent passes digests as args; compose interpolation in step 2
     must see them before the step-3 validation assigns them."""
     env = _fixture(tmp_path)
-    docker_log, _ = _fake_bin(tmp_path, env)
+    api_digest = "sha256:" + "a" * 64
+    web_digest = "sha256:" + "b" * 64
+    docker_log, _ = _fake_bin(tmp_path, env, api_digest=api_digest, web_digest=web_digest)
     bin_dir = tmp_path / "bin"
     docker = bin_dir / "docker"
     original = docker.read_text(encoding="utf-8")
@@ -850,8 +908,8 @@ def test_digest_args_are_exported_before_compose_config(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    api = "ghcr.io/example/chaharsooq-api@sha256:" + "a" * 64
-    web = "ghcr.io/example/chaharsooq-web@sha256:" + "b" * 64
+    api = "ghcr.io/example/chaharsooq-api@" + api_digest
+    web = "ghcr.io/example/chaharsooq-web@" + web_digest
     result = _run([api, web], env)
 
     assert result.returncode == 0, result.stderr + result.stdout
@@ -883,7 +941,7 @@ def test_rollback_tag_is_normalized_when_the_label_already_has_the_v_prefix(
     assert "vv1.2.2" not in result.stdout
 
 
-def test_the_deployed_images_are_tagged_and_older_local_images_are_removed(
+def test_the_deployed_images_use_version_tags_and_older_images_are_removed(
     tmp_path: Path,
 ) -> None:
     env = _fixture(tmp_path)
@@ -893,6 +951,7 @@ def test_the_deployed_images_are_tagged_and_older_local_images_are_removed(
         local_images=(
             "ghcr.io/example/chaharsooq-api:1.2.3",
             "ghcr.io/example/chaharsooq-api:1.2.2",
+            "ghcr.io/example/chaharsooq-web:<none>",
             "ghcr.io/example/chaharsooq-web:1.2.1",
         ),
     )
@@ -901,28 +960,22 @@ def test_the_deployed_images_are_tagged_and_older_local_images_are_removed(
 
     assert result.returncode == 0, result.stderr + result.stdout
     commands = docker_log.read_text().splitlines()
-    digest = "sha256:" + "1" * 64
-    assert (
-        f"tag ghcr.io/example/chaharsooq-api@{digest} ghcr.io/example/chaharsooq-api:1.2.3"
-    ) in commands
-    assert (
-        f"tag ghcr.io/example/chaharsooq-web@{digest} ghcr.io/example/chaharsooq-web:1.2.3"
-    ) in commands
+    joined = "\n".join(commands)
+    assert "chaharsooq-api:1.2.3" in result.stdout
+    assert "chaharsooq-web:1.2.3" in result.stdout
+    assert "tag ghcr.io/example" not in joined
     assert "rmi ghcr.io/example/chaharsooq-api:1.2.2" in commands
     assert "rmi ghcr.io/example/chaharsooq-web:1.2.1" in commands
+    assert "rmi old-<none>-id" in commands
     assert "rmi ghcr.io/example/chaharsooq-api:1.2.3" not in commands
-    assert "image prune -f --filter label=org.opencontainers.image.version" in "\n".join(commands)
+    assert "rmi ghcr.io/example/chaharsooq-web:1.2.3" not in commands
+    assert "image prune -f --filter label=org.opencontainers.image.version" in joined
 
     pull = next(index for index, line in enumerate(commands) if "pull api web" in line)
-    tag = next(
-        index
-        for index, line in enumerate(commands)
-        if line.startswith("tag ") and "chaharsooq-api" in line
-    )
     up = next(
         index for index, line in enumerate(commands) if "up -d --no-build --remove-orphans" in line
     )
     remove = commands.index("rmi ghcr.io/example/chaharsooq-api:1.2.2")
-    assert pull < tag < up < remove
-    assert "tagged api and web images as 1.2.3" in result.stdout
+    assert pull < up < remove
+    assert "pulled api and web images by version tag 1.2.3" in result.stdout
     assert "removed local image references older than 1.2.3" in result.stdout

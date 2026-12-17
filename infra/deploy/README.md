@@ -32,8 +32,9 @@ must never contain secret values, private keys, or certificates.
 - `scripts/deploy.sh` — the one Production deploy entry point, run on the host
   (or over SSH via `make prod-deploy SSH_HOST=...`). With no argument it reads the
   newest published GitHub Release, resolves its version tag to two image
-  digests, checks that both images report that release version and commit, then
-  pulls, provisions, checks migrations (applying only when pending), starts the
+  digests, verifies the tag resolves to that digest, checks that both images
+  report that release version and commit, then pulls by version tag,
+  provisions, checks migrations (applying only when pending), starts the
   single `api`/`web` pair, and verifies container and external health. It first
   compares the configured database image major with the on-disk `PG_VERSION`
   before **and** immediately after release discovery, refuses to start if they
@@ -41,9 +42,11 @@ must never contain secret values, private keys, or certificates.
   specific version tag or two explicit digests are also accepted. It prints
   numbered progress and a final health/status summary, is fail-closed, and never
   reads a secret value or removes a volume or database. After the health gate it
-  tags the pulled images with the release version and removes older local
-  API/web image references; registry tags are untouched, so rollback still
-  pulls the previous digest ([ADR 043](../../docs/adr/043-host-image-tagging-and-retention.md)).
+  keeps only the current `${repo}:${version}` image reference and removes older
+  local references and untagged images of the same repository
+  ([ADR 043](../../docs/adr/043-host-image-tagging-and-retention.md),
+  [ADR 056](../../docs/adr/056-version-tag-images.md)). Registry tags are
+  untouched, so rollback pulls the previous verified digest by its version tag.
 - `scripts/pg_upgrade_drill.sh` — rehearses the 18 → 19 logical upgrade against
   throwaway containers and volumes only, using a full administrative-role dump
   supplied by the operator. It compares version, data directory, migration

@@ -51,6 +51,17 @@ for pair in "CHAHARSOQ_API_IMAGE:api" "CHAHARSOQ_WEB_IMAGE:web"; do
   fi
 done
 
+# Preserve the release version shown in the dashboard header when a missing
+# web container is recreated by the watchdog without deploy.sh.
+if [ -z "${CHARSOOQ_RELEASE_VERSION:-}" ]; then
+  release_version="$(docker image inspect "$CHAHARSOQ_API_IMAGE" \
+    --format '{{index .Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null || true)"
+  case "$release_version" in
+    "" | "<no value>") ;;
+    *) export CHARSOOQ_RELEASE_VERSION="$release_version" ;;
+  esac
+fi
+
 COMPOSE=(docker compose -f "$COMPOSE_FILE")
 SERVICES=(db api web caddy)
 

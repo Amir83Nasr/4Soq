@@ -1,3 +1,6 @@
+import { GitBranch } from "lucide-react"
+
+import { toPersianDigits } from "@workspace/ui/lib/number"
 import { Separator } from "@workspace/ui/primitives/separator"
 import { SidebarTrigger } from "@workspace/ui/primitives/sidebar"
 
@@ -7,6 +10,11 @@ import { DashboardBreadcrumbs } from "@/components/layout/dashboard-breadcrumbs"
 import { MobileMenuButton } from "@/components/layout/mobile-menu-button"
 
 export function DashboardHeader() {
+  // Release tag injected by compose from the deployed image; hidden when
+  // absent (local dev) so the header never shows a guessed version.
+  const rawVersion = process.env.APP_VERSION?.trim()
+  const appVersion = rawVersion && rawVersion !== "unknown" ? rawVersion : null
+
   // Server shell: only the breadcrumbs re-render on navigation.
   // ThemeToggle and HeaderDateTime are isolated client islands, so the
   // per-second clock tick never re-renders the header or breadcrumbs.
@@ -41,6 +49,20 @@ export function DashboardHeader() {
         <div className="hidden sm:block">
           <HeaderDateTime />
         </div>
+        {appVersion ? (
+          <div
+            className="hidden h-8 items-center gap-1.5 rounded-2xl border border-border bg-background px-2.5 text-[13px] text-foreground shadow-xs lg:flex"
+            title={`نسخه فعال روی سرور ${toPersianDigits(appVersion)}`}
+          >
+            <span className="leading-none">
+              نسخه {toPersianDigits(appVersion)}
+            </span>
+            <GitBranch
+              className="size-4 shrink-0 text-muted-foreground"
+              aria-hidden="true"
+            />
+          </div>
+        ) : null}
       </div>
     </header>
   )

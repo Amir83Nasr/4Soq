@@ -94,6 +94,9 @@ x-web-service: &web-service
     API_URL_INTERNAL: http://api:8000
     HOSTNAME: 0.0.0.0
     PORT: "3000"
+    # Deployed release tag shown in the dashboard header; deploy.sh and
+    # ensure_stack.sh export it from the image label.
+    APP_VERSION: ${CHARSOOQ_RELEASE_VERSION:-unknown}
   expose:
     - "3000"
   networks:
