@@ -265,6 +265,30 @@ class ProductRepository:
         ).scalars()
         return {p.external_id: p for p in rows if p.external_id is not None}
 
+    def vat_rates(
+        self, *, external_ids: set[int], skus: set[str]
+    ) -> tuple[dict[int, Decimal], dict[str, Decimal]]:
+        """VAT percent (Parsina `extra`) by goodId and by SKU for invoice lines."""
+        if not external_ids and not skus:
+            return {}, {}
+        criteria: list[ColumnElement[bool]] = []
+        if external_ids:
+            criteria.append(Product.external_id.in_(external_ids))
+        if skus:
+            criteria.append(Product.sku.in_(skus))
+        rows = self._session.execute(
+            select(Product.external_id, Product.sku, Product.extra).where(or_(*criteria))
+        ).all()
+        by_id: dict[int, Decimal] = {}
+        by_sku: dict[str, Decimal] = {}
+        for external_id, sku, extra in rows:
+            rate = extra if extra is not None else Decimal("0")
+            if external_id is not None:
+                by_id[int(external_id)] = rate
+            if sku:
+                by_sku[str(sku).strip()] = rate
+        return by_id, by_sku
+
     def list_groups(self) -> list[str]:
         rows = self._session.execute(
             select(Product.main_group_name)

@@ -147,7 +147,12 @@ def _seed_sale_types(session: Session) -> None:
     session.commit()
 
 
-def _seed_products(session: Session) -> None:
+def _seed_products(
+    session: Session,
+    *,
+    carpet_vat: Decimal | None = None,
+    fridge_vat: Decimal | None = None,
+) -> None:
     session.add_all(
         [
             Product(
@@ -157,6 +162,7 @@ def _seed_products(session: Session) -> None:
                 stock=Decimal(1),
                 external_id=42,
                 main_group_name="فرش دستباف",
+                extra=carpet_vat,
             ),
             Product(
                 name="یخچال",
@@ -165,6 +171,7 @@ def _seed_products(session: Session) -> None:
                 stock=Decimal(1),
                 external_id=99,
                 main_group_name="لوازم خانگی سامسونگ",
+                extra=fridge_vat,
             ),
         ]
     )
@@ -285,6 +292,28 @@ def test_report_applies_invoice_level_vat_to_lines_and_products(
         ("Y-1", 8_800),
     ]
     assert sum(row.amount for row in report.breakdown) == 32_000
+
+
+def test_report_splits_footer_vat_by_product_vat_rate(client: TestClient, session: Session) -> None:
+    """Invoice 156 case: footer VAT taxes only the 10% line, not the exempt one."""
+    _seed_sale_types(session)
+    _seed_products(session, carpet_vat=Decimal("0"), fridge_vat=Decimal("10"))
+    today = (datetime.now(UTC) + TEHRAN_OFFSET).date()
+    # Lines sum to 200,000 rial; footer VAT is 10% of the 80,000 taxable line.
+    service = ReportService(
+        session,
+        settings=REPORT_SETTINGS,
+        transport=httpx.MockTransport(ReportParsina(_jalali(today), vat_rial=8_000)),
+    )
+
+    report = service.get(kind="sale", period="today", view="invoice")
+    first = report.invoices[0]
+    assert first.amount == 20_800
+    assert [(line.name, line.amount) for line in first.lines] == [
+        ("فرش", 12_000),
+        ("یخچال", 8_800),
+    ]
+    assert sum(line.amount for line in first.lines) == first.amount
 
 
 def test_report_catalog_covers_later_groups(session: Session) -> None:

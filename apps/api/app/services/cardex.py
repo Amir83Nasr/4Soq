@@ -41,9 +41,12 @@ from app.schemas import (
     ProductCardexOut,
 )
 from app.services.invoice_amounts import (
+    VatLookup,
     allocate_invoice_line_amounts,
     invoice_net_total_rial,
     line_net_rial,
+    vat_lookup_keys,
+    vat_rates_for_lines,
 )
 from app.services.parsina_connection import resolve_parsina_settings
 
@@ -292,13 +295,18 @@ class ProductCardexService:
         from_date: date,
         to_date: date,
     ) -> list[CardexEntryOut]:
-        entries: list[CardexEntryOut] = []
+        rows: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
         for invoice in fixture.invoices(kind=kind, from_date=from_date, to_date=to_date):
             invoice_id = integer(field(invoice, "id"))
             if invoice_id is None:
                 continue
-            details = fixture.details(kind=kind, invoice_id=invoice_id)
-            entries.extend(self._build_entries(product, invoice, details, kind=kind))
+            rows.append((invoice, fixture.details(kind=kind, invoice_id=invoice_id)))
+        vat_lookup = self._vat_lookup([details for _, details in rows])
+        entries: list[CardexEntryOut] = []
+        for invoice, details in rows:
+            entries.extend(
+                self._build_entries(product, invoice, details, kind=kind, vat_lookup=vat_lookup)
+            )
         return entries
 
     def _demo_entries(
@@ -311,15 +319,20 @@ class ProductCardexService:
     ) -> list[CardexEntryOut]:
         """Synthetic rows for the Development and Staging simulations; see
         `app.integrations.cardex_demo`."""
+        rows = [
+            (invoice, _invoice_details(invoice))
+            for invoice in demo_invoices(
+                product,
+                kind=kind,
+                from_date=from_date,
+                to_date=to_date,
+            )
+        ]
+        vat_lookup = self._vat_lookup([details for _, details in rows])
         entries: list[CardexEntryOut] = []
-        for invoice in demo_invoices(
-            product,
-            kind=kind,
-            from_date=from_date,
-            to_date=to_date,
-        ):
+        for invoice, details in rows:
             entries.extend(
-                self._build_entries(product, invoice, _invoice_details(invoice), kind=kind)
+                self._build_entries(product, invoice, details, kind=kind, vat_lookup=vat_lookup)
             )
         return entries
 
@@ -343,11 +356,24 @@ class ProductCardexService:
 
         invoice_ids = [integer(field(invoice, "id")) for invoice in invoices]
         details_list = invoice_details_many(client, kind=kind, invoice_ids=invoice_ids)
-        for invoice, invoice_id, details in zip(invoices, invoice_ids, details_list, strict=True):
-            if invoice_id is None or details is None:
-                continue
-            entries.extend(self._build_entries(product, invoice, details, kind=kind))
+        rows = [
+            (invoice, details)
+            for invoice, invoice_id, details in zip(
+                invoices, invoice_ids, details_list, strict=True
+            )
+            if invoice_id is not None and details is not None
+        ]
+        vat_lookup = self._vat_lookup([details for _, details in rows])
+        for invoice, details in rows:
+            entries.extend(
+                self._build_entries(product, invoice, details, kind=kind, vat_lookup=vat_lookup)
+            )
         return entries
+
+    def _vat_lookup(self, details_list: list[list[dict[str, Any]]]) -> VatLookup:
+        lines = [line for details in details_list for line in details]
+        external_ids, skus = vat_lookup_keys(lines)
+        return self._products.vat_rates(external_ids=external_ids, skus=skus)
 
     def _build_entries(
         self,
@@ -356,12 +382,14 @@ class ProductCardexService:
         details: list[dict[str, Any]],
         *,
         kind: str,
+        vat_lookup: VatLookup | None = None,
     ) -> list[CardexEntryOut]:
         good_id = product.external_id
         sku = (product.sku or "").strip()
         line_amounts = allocate_invoice_line_amounts(
             [line_net_rial(line) for line in details],
             net_total_rial=invoice_net_total_rial(invoice),
+            vat_rates=vat_rates_for_lines(details, lookup=vat_lookup),
         )
         matched = [
             (line, amount)

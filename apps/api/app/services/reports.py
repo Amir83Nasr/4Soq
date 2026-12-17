@@ -48,9 +48,12 @@ from app.services.cardex import (
     toman_from_rial,
 )
 from app.services.invoice_amounts import (
+    VatLookup,
     allocate_invoice_line_amounts,
     invoice_net_total_rial,
     line_net_rial,
+    vat_lookup_keys,
+    vat_rates_for_lines,
 )
 from app.services.parsina_connection import resolve_parsina_settings
 
@@ -324,9 +327,17 @@ class ReportService:
                 products=self._products.report_catalog(),
                 sale_types=self._sale_types.list(),
             )
+            details_list = [_details(invoice) for invoice in raw]
+            vat_lookup = self._vat_lookup(details_list)
             invoices = [
-                self._invoice(invoice, _details(invoice), kind=kind, titles=titles)
-                for invoice in raw
+                self._invoice(
+                    invoice,
+                    details,
+                    kind=kind,
+                    titles=titles,
+                    vat_lookup=vat_lookup,
+                )
+                for invoice, details in zip(raw, details_list, strict=True)
             ]
             if sale_type_id is not None:
                 invoices = [row for row in invoices if row.sale_type_id == sale_type_id]
@@ -357,16 +368,24 @@ class ReportService:
             scanned = active[:MAX_DETAIL_INVOICES]
             invoice_ids = [integer(field(header, "id")) for header in scanned]
             details_list = invoice_details_many(client, kind=kind, invoice_ids=invoice_ids)
+            resolved_details = [details or [] for details in details_list]
+            vat_lookup = self._vat_lookup(resolved_details)
             invoices = [
                 self._invoice(
                     header,
-                    details or [],
+                    details,
                     kind=kind,
                     titles=titles,
+                    vat_lookup=vat_lookup,
                 )
-                for header, details in zip(scanned, details_list, strict=True)
+                for header, details in zip(scanned, resolved_details, strict=True)
             ]
         return True, invoices, len(active) > len(scanned)
+
+    def _vat_lookup(self, details_list: list[list[dict[str, Any]]]) -> VatLookup:
+        lines = [line for details in details_list for line in details]
+        external_ids, skus = vat_lookup_keys(lines)
+        return self._products.vat_rates(external_ids=external_ids, skus=skus)
 
     def _invoice(
         self,
@@ -375,11 +394,13 @@ class ReportService:
         *,
         kind: str,
         titles: dict[int, str],
+        vat_lookup: VatLookup | None = None,
     ) -> ReportInvoiceOut:
         net_total = invoice_net_total_rial(invoice)
         line_amounts = allocate_invoice_line_amounts(
             [line_net_rial(line) for line in details],
             net_total_rial=net_total,
+            vat_rates=vat_rates_for_lines(details, lookup=vat_lookup),
         )
         lines = [
             self._line(line, amount=amount)

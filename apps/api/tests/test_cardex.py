@@ -216,6 +216,22 @@ def test_cardex_applies_invoice_level_vat_to_line_amount(session: Session) -> No
     assert report.summary.sale_amount == 2_200
 
 
+def test_cardex_applies_footer_vat_only_to_taxable_line(session: Session) -> None:
+    product = _product(session)
+    product.extra = Decimal("10")
+    session.commit()
+    # Product 42 is 10% VAT; product 99 is absent (0%). Header adds 10% of
+    # only the 20,000-rial taxable line, so that line alone becomes 2,200 Toman.
+    fake = CardexParsina(sale_net_total=27_000)
+    service = ProductCardexService(session, settings=SETTINGS, transport=httpx.MockTransport(fake))
+
+    report = service.get(product_id=product.id, period="30_days")
+
+    sale = next(entry for entry in report.entries if entry.kind == "sale")
+    assert sale.net_price == 2_200
+    assert report.summary.sale_amount == 2_200
+
+
 def test_cardex_demo_invoices_carry_product_vat(session: Session) -> None:
     product = Product(
         name="کالای دارای ارزش افزوده",
