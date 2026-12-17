@@ -205,10 +205,11 @@ def field(record: dict[str, Any], *names: str) -> Any:
     with camelCase (`goodId`); the counting-units endpoint disagrees with the
     rest of the catalog, so match names regardless of case.
     """
-    wanted = {name.lower() for name in names}
-    for key, value in record.items():
-        if str(key).strip().lower() in wanted:
-            return value
+    by_key = {str(key).strip().lower(): value for key, value in record.items()}
+    for name in names:
+        key = name.strip().lower()
+        if key in by_key:
+            return by_key[key]
     return None
 
 

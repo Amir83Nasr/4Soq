@@ -22,6 +22,7 @@ from app.integrations.parsina import (
     ParsinaClient,
     ParsinaNetworkError,
     ParsinaResponseError,
+    field,
     invoice_details_many,
     parse_commodity,
     unit_titles_from_rows,
@@ -848,6 +849,14 @@ def test_sync_endpoint_returns_409_while_another_run_holds_lock(client: TestClie
     body = client.get("/api/v1/integrations/parsina/status").json()
     assert body["running"] is True
     assert body["running_since"] is not None
+
+
+def test_field_prefers_earlier_names_over_payload_key_order() -> None:
+    """Priority arguments win even when a fallback key appears first in JSON."""
+    line = {"TotalPrice": 2_600_000_000, "NetPrice": 2_860_000_000}
+    assert field(line, "NetPrice", "PriceAfterOff", "TotalPrice") == 2_860_000_000
+    assert field(line, "Missing", "TotalPrice", "NetPrice") == 2_600_000_000
+    assert field({"GoodId": 7}, "goodid", "GoodId") == 7
 
 
 def test_products_endpoint_exposes_parsina_fields_and_groups(client: TestClient) -> None:
