@@ -1,22 +1,19 @@
 import type { Metadata } from "next"
-import { redirect } from "next/navigation"
 
 import { PageHeader } from "@workspace/ui/layout/page-header"
 
-import { getSessionAdmin } from "@/lib/auth"
-import { isAdmin } from "@/lib/session"
-
 export const metadata: Metadata = { title: "چهارسوق | تنظیمات" }
 
-export default async function SettingsLayout({
+/**
+ * Settings shell only. The auth guard lives in each settings page so the
+ * page's own loading boundary covers navigation (the dashboard group has no
+ * shared loading fallback, so a neutral skeleton never flashes here).
+ */
+export default function SettingsLayout({
   children,
 }: {
   children: React.ReactNode
 }) {
-  const user = await getSessionAdmin()
-  if (!user) redirect("/login")
-  // Settings change shop-wide behaviour, so the read-only role never sees them.
-  if (!isAdmin(user.role)) redirect("/products")
   return (
     <div className="flex flex-1 flex-col gap-4 sm:gap-6">
       {/* Section navigation lives in the sidebar submenu, so the layout only

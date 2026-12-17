@@ -1,4 +1,5 @@
 import { Skeleton } from "@workspace/ui/primitives/skeleton"
+import { SalesPlansSkeleton } from "./_components/sales-plans-skeleton"
 
 export default function SalesPlansLoading() {
   return (
@@ -6,15 +7,11 @@ export default function SalesPlansLoading() {
       className="flex flex-1 flex-col gap-4"
       aria-label="در حال بارگذاری طرح‌های فروش"
     >
-      <Skeleton className="h-16 w-full" />
-      <div className="overflow-hidden rounded-2xl border">
-        <Skeleton className="h-11 w-full rounded-none" />
-        {Array.from({ length: 5 }).map((_, i) => (
-          <div key={i} className="border-t px-4 py-3">
-            <Skeleton className="h-5 w-full" />
-          </div>
-        ))}
+      <div className="flex flex-col items-center gap-2 text-center md:items-start md:text-start">
+        <Skeleton className="h-8 w-40" />
+        <Skeleton className="h-5 w-72 max-w-full" />
       </div>
+      <SalesPlansSkeleton />
     </div>
   )
 }

@@ -20,7 +20,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/primitives/select"
-import { Skeleton } from "@workspace/ui/primitives/skeleton"
 import { Spinner } from "@workspace/ui/primitives/spinner"
 import {
   Table,
@@ -70,9 +69,13 @@ import {
   SearchInput,
 } from "@/components/data/data-table-toolbar"
 import { ReportAIAnalysis } from "./report-ai-analysis"
+import {
+  ReportBreakdownChartSkeleton,
+  ReportDataSkeleton,
+} from "./report-skeleton"
 const ReportBreakdownChart = dynamic(
   () => import("./report-breakdown-chart").then((m) => m.ReportBreakdownChart),
-  { ssr: false }
+  { ssr: false, loading: () => <ReportBreakdownChartSkeleton /> }
 )
 import { ReportsMobileFilters } from "./reports-mobile-filters"
 const SEARCH_DEBOUNCE_MS = 400
@@ -85,25 +88,6 @@ function reportError(error: unknown): string {
   return error instanceof ApiRequestError
     ? error.message
     : GENERIC_ERROR_MESSAGE
-}
-
-function ReportSkeleton() {
-  return (
-    <div
-      role="status"
-      aria-label="در حال بارگذاری گزارش…"
-      className="space-y-4"
-    >
-      <span className="sr-only">در حال بارگذاری گزارش…</span>
-      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-        {[0, 1, 2, 3].map((index) => (
-          <Skeleton key={index} className="h-24 rounded-2xl" />
-        ))}
-      </div>
-      <Skeleton className="h-12 w-64 max-w-full" />
-      <Skeleton className="h-72 rounded-2xl" />
-    </div>
-  )
 }
 
 function KpiCard({
@@ -284,6 +268,11 @@ export function ReportDetail({
   const [exporting, setExporting] = useState(false)
 
   const goLogin = useCallback(() => leaveToLogin(), [])
+
+  useEffect(() => {
+    // Warm the chart chunk while the report request is in flight.
+    void import("./report-breakdown-chart")
+  }, [])
 
   useEffect(() => {
     const t = setTimeout(
@@ -550,7 +539,7 @@ export function ReportDetail({
           }
         />
       ) : report === null ? (
-        <ReportSkeleton />
+        <ReportDataSkeleton />
       ) : (
         <>
           <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">

@@ -2,11 +2,11 @@
 
 import dynamic from "next/dynamic"
 import Link from "next/link"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { ShoppingCart, Truck, Wallet } from "lucide-react"
 
 import { Button } from "@workspace/ui/primitives/button"
-import { Card, CardContent } from "@workspace/ui/primitives/card"
+import { Card, CardContent, CardHeader } from "@workspace/ui/primitives/card"
 import { Skeleton } from "@workspace/ui/primitives/skeleton"
 import { Spinner } from "@workspace/ui/primitives/spinner"
 import { formatJalaliParts, toJalaliPartsUtc } from "@workspace/ui/lib/jalali"
@@ -32,14 +32,51 @@ import { DashboardAIAnalysis } from "./dashboard-ai-analysis"
 import { DashboardAlerts } from "./dashboard-alerts"
 import { DashboardPdfExport } from "./dashboard-pdf-export"
 
+export function TrendChartSkeleton() {
+  return (
+    <Card aria-hidden="true">
+      <CardHeader className="gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Skeleton className="h-5 w-36" />
+          <Skeleton className="h-8 w-48 rounded-2xl" />
+        </div>
+        <Skeleton className="h-4 w-24" />
+      </CardHeader>
+      <CardContent>
+        <Skeleton className="h-72 w-full rounded-xl sm:h-80" />
+      </CardContent>
+    </Card>
+  )
+}
+
+export function CategoryChartSkeleton() {
+  return (
+    <Card aria-hidden="true">
+      <CardHeader>
+        <Skeleton className="h-5 w-40" />
+      </CardHeader>
+      <CardContent>
+        <div className="flex flex-col items-center gap-4 sm:flex-row">
+          <Skeleton className="size-44 shrink-0 rounded-full" />
+          <div className="flex w-full flex-col gap-2">
+            {Array.from({ length: 4 }, (_, i) => (
+              <Skeleton key={i} className="h-4 w-full" />
+            ))}
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
 const DashboardCategoryChart = dynamic(
   () =>
     import("./dashboard-category-chart").then((m) => m.DashboardCategoryChart),
-  { ssr: false }
+  { ssr: false, loading: () => <CategoryChartSkeleton /> }
 )
 const DashboardTrendChart = dynamic(
   () => import("./dashboard-trend-chart").then((m) => m.DashboardTrendChart),
-  { ssr: false }
+  { ssr: false, loading: () => <TrendChartSkeleton /> }
 )
 
 const DEFAULT_PERIOD: CardexPeriodKey = "7_days"
@@ -88,27 +125,39 @@ export function DashboardActivitySection({
   threshold,
   canManage,
   breakdown,
+  initialActivity,
 }: {
   overview: DashboardOverview
   threshold: number
   canManage: boolean
   breakdown: CatalogSection[]
+  /** Prefetched default-period activity; avoids a skeleton flash on mount. */
+  initialActivity?: DashboardActivity | null
 }) {
   const [period, setPeriod] = useState<CardexPeriodKey>(DEFAULT_PERIOD)
   const [customRange, setCustomRange] = useState<CustomRange | null>(null)
-  const [activity, setActivity] = useState<DashboardActivity | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [activity, setActivity] = useState<DashboardActivity | null>(
+    initialActivity ?? null
+  )
+  const [loading, setLoading] = useState(initialActivity == null)
   const [error, setError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  const hadInitialActivityRef = useRef(initialActivity != null)
 
   useEffect(() => {
     // The manual window is applied only after both ends are confirmed; until
     // then the previous activity stays visible behind the picker.
     if (period === "custom" && customRange === null) return
+    // Mount render already carries the prefetched default-period payload.
+    if (hadInitialActivityRef.current) {
+      hadInitialActivityRef.current = false
+      return
+    }
     let cancelled = false
     const controller = new AbortController()
     setLoading(true)
     setError(null)
+
     api
       .dashboardActivity(period, customRange ?? undefined, controller.signal)
       .then((data) => {
@@ -160,9 +209,20 @@ export function DashboardActivitySection({
   return (
     <section className="flex flex-col gap-4" aria-busy={refreshing}>
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <p className="text-xs text-muted-foreground">
-          جمع عملکرد در بازه انتخابی و ترکیب فروش بخش‌ها
-        </p>
+        <div className="flex items-center gap-3">
+          <p className="text-xs text-muted-foreground">
+            جمع عملکرد در بازه انتخابی و ترکیب فروش بخش‌ها
+          </p>
+          {refreshing ? (
+            <p
+              role="status"
+              className="flex items-center gap-1.5 text-xs text-muted-foreground"
+            >
+              <Spinner active className="size-3.5" />
+              در حال به‌روزرسانی…
+            </p>
+          ) : null}
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <PeriodRangePicker
             periods={periods}
@@ -193,16 +253,6 @@ export function DashboardActivitySection({
           ) : null}
         </div>
       </div>
-
-      {refreshing ? (
-        <p
-          role="status"
-          className="flex items-center gap-1.5 text-xs text-muted-foreground"
-        >
-          <Spinner active className="size-3.5" />
-          در حال به‌روزرسانی…
-        </p>
-      ) : null}
 
       <div className="grid gap-2.5 sm:grid-cols-3">
         <KpiCard
@@ -269,10 +319,10 @@ export function DashboardActivitySection({
         </>
       ) : loading ? (
         <>
-          <Skeleton className="h-96 rounded-2xl" />
+          <TrendChartSkeleton />
           <div className="grid gap-4 lg:grid-cols-2">
-            <Skeleton className="h-72 rounded-2xl" />
-            <Skeleton className="h-72 rounded-2xl" />
+            <CategoryChartSkeleton />
+            <DashboardAlerts overview={overview} threshold={threshold} />
           </div>
         </>
       ) : (

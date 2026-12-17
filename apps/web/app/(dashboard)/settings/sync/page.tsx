@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { redirect } from "next/navigation"
 import { Clock, Plug } from "lucide-react"
 
 import { CompetitorSyncIntervalSettings } from "@/components/settings/competitor-sync-interval-settings"
@@ -6,13 +7,15 @@ import { ParsinaConnectionSettings } from "@/components/settings/parsina-connect
 import { SettingsSection } from "@/components/settings/settings-section"
 import { SyncIntervalSettings } from "@/components/settings/sync-interval-settings"
 import { getSessionAdmin } from "@/lib/auth"
-import { isOwner } from "@/lib/session"
+import { isAdmin, isOwner } from "@/lib/session"
 
 export const metadata: Metadata = { title: "چهارسوق | تنظیمات — همگام‌سازی" }
 
 export default async function SyncSettingsPage() {
   const user = await getSessionAdmin()
-  const owner = user ? isOwner(user.role) : false
+  if (!user) redirect("/login")
+  if (!isAdmin(user.role)) redirect("/products")
+  const owner = isOwner(user.role)
 
   return (
     <>

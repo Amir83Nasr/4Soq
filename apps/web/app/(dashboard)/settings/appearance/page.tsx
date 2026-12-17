@@ -1,5 +1,8 @@
 import type { Metadata } from "next"
+import { redirect } from "next/navigation"
 import { Columns3, MoonStar, Rows3 } from "lucide-react"
+import { getSessionAdmin } from "@/lib/auth"
+import { isAdmin } from "@/lib/session"
 
 import { PageSizeSettings } from "@/components/settings/page-size-settings"
 import { SettingsSection } from "@/components/settings/settings-section"
@@ -8,7 +11,11 @@ import { ThemeSettings } from "@/components/settings/theme-settings"
 
 export const metadata: Metadata = { title: "چهارسوق | تنظیمات — نمایش" }
 
-export default function AppearanceSettingsPage() {
+export default async function AppearanceSettingsPage() {
+  const user = await getSessionAdmin()
+  if (!user) redirect("/login")
+  if (!isAdmin(user.role)) redirect("/products")
+
   return (
     <>
       <SettingsSection

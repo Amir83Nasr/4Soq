@@ -22,7 +22,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/primitives/select"
-import { Skeleton } from "@workspace/ui/primitives/skeleton"
 import { toast } from "@workspace/ui/primitives/sonner"
 import {
   Table,
@@ -35,6 +34,7 @@ import {
 import { Textarea } from "@workspace/ui/primitives/textarea"
 import { toLatinDigits, toPersianDigits } from "@workspace/ui/lib/number"
 import { EmptyState, ErrorState } from "@workspace/ui/feedback/state"
+import { SalesPlansSkeleton } from "./sales-plans-skeleton"
 
 import { api, ApiRequestError, type SaleTypeOut } from "@/lib/api"
 
@@ -143,7 +143,7 @@ export function SalesPlansView({ canManage }: { canManage: boolean }) {
     }
   }
 
-  if (loading) return <Skeleton className="h-64 w-full rounded-2xl" />
+  if (loading) return <SalesPlansSkeleton />
   if (loadError)
     return (
       <ErrorState
