@@ -11,6 +11,8 @@ from app.schemas.ai import (
     AnalysisHistoryScope,
     AnalysisHistoryUpdateIn,
     AnalysisReportOut,
+    AssistantChatIn,
+    AssistantChatMessageIn,
     ProductAnalysisReportOut,
 )
 from app.schemas.auth import LoginIn, LoginOut, MeOut
@@ -81,6 +83,8 @@ __all__ = [
     "AnalysisHistoryScope",
     "AnalysisHistoryUpdateIn",
     "AnalysisReportOut",
+    "AssistantChatIn",
+    "AssistantChatMessageIn",
     "ActivityCategoryOut",
     "ActivityPointOut",
     "ProductAnalysisReportOut",

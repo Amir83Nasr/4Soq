@@ -25,6 +25,9 @@ class AISettingsOut(BaseModel):
     report_system_prompt: str = Field(
         description="Effective system prompt for report analysis (stored or built-in default)."
     )
+    assistant_system_prompt: str = Field(
+        description="Effective system prompt for the assistant chat (stored or built-in default)."
+    )
     api_key_set: bool = Field(description="True when an API key is stored.")
     configured: bool = Field(
         description="True when base URL, model id, and API key are all available."
@@ -81,6 +84,11 @@ class AISettingsIn(BaseModel):
         max_length=AI_ANALYSIS_PROMPT_MAX_LENGTH,
         description="Report-analysis system prompt; an empty string restores the default.",
     )
+    assistant_system_prompt: str | None = Field(
+        default=None,
+        max_length=AI_ANALYSIS_PROMPT_MAX_LENGTH,
+        description="Assistant chat system prompt; an empty string restores the default.",
+    )
 
     @field_validator("base_url")
     @classmethod
@@ -103,7 +111,12 @@ class AISettingsIn(BaseModel):
             return None
         return value.strip()
 
-    @field_validator("product_system_prompt", "dashboard_system_prompt", "report_system_prompt")
+    @field_validator(
+        "product_system_prompt",
+        "dashboard_system_prompt",
+        "report_system_prompt",
+        "assistant_system_prompt",
+    )
     @classmethod
     def strip_analysis_prompt(cls, value: str | None) -> str | None:
         if value is None:
@@ -251,3 +264,54 @@ class AnalysisHistoryOut(AnalysisHistoryItemOut):
     """One saved named analysis with its full text."""
 
     content: str
+
+
+ASSISTANT_CHAT_MAX_MESSAGES = 40
+ASSISTANT_CHAT_MAX_MESSAGE_CHARS = 8_000
+ASSISTANT_CHAT_MAX_TOTAL_CHARS = 32_000
+AssistantChatRole = Literal["user", "assistant"]
+
+
+class AssistantChatMessageIn(BaseModel):
+    """One message of the panel assistant conversation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: AssistantChatRole = Field(description="`user` or `assistant`.")
+    content: str = Field(
+        min_length=1,
+        max_length=ASSISTANT_CHAT_MAX_MESSAGE_CHARS,
+        description="Message text.",
+    )
+
+    @field_validator("content")
+    @classmethod
+    def reject_blank_chat_content(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("متن پیام نمی‌تواند خالی باشد")
+        return text
+
+
+class AssistantChatIn(BaseModel):
+    """Conversation history for one assistant reply."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    messages: list[AssistantChatMessageIn] = Field(
+        min_length=1,
+        max_length=ASSISTANT_CHAT_MAX_MESSAGES,
+        description="Conversation messages, oldest first; the last message must be from the user.",
+    )
+
+    @field_validator("messages")
+    @classmethod
+    def validate_chat_messages(
+        cls, messages: list[AssistantChatMessageIn]
+    ) -> list[AssistantChatMessageIn]:
+        if messages[-1].role != "user":
+            raise ValueError("آخرین پیام گفتگو باید از سوی کاربر باشد")
+        total = sum(len(message.content) for message in messages)
+        if total > ASSISTANT_CHAT_MAX_TOTAL_CHARS:
+            raise ValueError("مجموع متن گفتگو بیش از حد مجاز است")
+        return messages

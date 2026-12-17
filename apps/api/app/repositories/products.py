@@ -289,6 +289,32 @@ class ProductRepository:
                 by_sku[str(sku).strip()] = rate
         return by_id, by_sku
 
+    def search_active_terms(self, terms: Sequence[str], *, limit: int) -> list[Product]:
+        """Active products matching any search term, best matches first.
+
+        Each term is matched case-insensitively against the name and SKU.
+        Products matching more terms rank first, then alphabetically.
+        """
+        cleaned = [term.strip() for term in terms if term.strip()][:8]
+        if not cleaned:
+            return []
+        clauses = [
+            or_(
+                Product.name.ilike(f"%{term}%"),
+                Product.sku.ilike(f"%{term}%"),
+            )
+            for term in cleaned
+        ]
+        match_score = case(*[(clause, 1) for clause in clauses], else_=0)
+        stmt = (
+            select(Product)
+            .options(joinedload(Product.category))
+            .where(Product.is_active.is_(True), or_(*clauses))
+            .order_by(match_score.desc(), Product.name.asc(), Product.id.asc())
+            .limit(max(limit, 1))
+        )
+        return list(self._session.execute(stmt).unique().scalars().all())
+
     def list_groups(self) -> list[str]:
         rows = self._session.execute(
             select(Product.main_group_name)

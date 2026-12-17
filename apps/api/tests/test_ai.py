@@ -304,6 +304,7 @@ def test_ai_settings_defaults(client: TestClient) -> None:
     assert "تحلیل‌گر کالا" in data["product_system_prompt"]
     assert "داشبورد مدیریتی" in data["dashboard_system_prompt"]
     assert "گزارش فروش و خرید" in data["report_system_prompt"]
+    assert "دستیار هوشمند" in data["assistant_system_prompt"]
 
 
 def test_ai_settings_update_never_returns_the_key(client: TestClient) -> None:
@@ -317,6 +318,7 @@ def test_ai_settings_update_never_returns_the_key(client: TestClient) -> None:
             "product_system_prompt": "دستور دلخواه کالا",
             "dashboard_system_prompt": "دستور دلخواه داشبورد",
             "report_system_prompt": "دستور دلخواه گزارش",
+            "assistant_system_prompt": "دستور دلخواه دستیار",
         },
     )
     assert r.status_code == 200, r.text
@@ -326,6 +328,7 @@ def test_ai_settings_update_never_returns_the_key(client: TestClient) -> None:
     assert data["product_system_prompt"] == "دستور دلخواه کالا"
     assert data["dashboard_system_prompt"] == "دستور دلخواه داشبورد"
     assert data["report_system_prompt"] == "دستور دلخواه گزارش"
+    assert data["assistant_system_prompt"] == "دستور دلخواه دستیار"
     assert "system_prompt" not in data
     assert data["api_key_set"] is True
     assert data["configured"] is True
@@ -349,6 +352,12 @@ def test_ai_settings_update_never_returns_the_key(client: TestClient) -> None:
     assert reset.status_code == 200, reset.text
     assert "داشبورد مدیریتی" in reset.json()["dashboard_system_prompt"]
     assert reset.json()["product_system_prompt"] == "دستور دلخواه کالا"
+    assert reset.json()["assistant_system_prompt"] == "دستور دلخواه دستیار"
+
+    # The assistant prompt also falls back to its built-in default when empty.
+    reset_assistant = client.put(SETTINGS_URL, json={"assistant_system_prompt": ""})
+    assert reset_assistant.status_code == 200, reset_assistant.text
+    assert "دستیار هوشمند" in reset_assistant.json()["assistant_system_prompt"]
 
 
 def test_ai_settings_empty_endpoint_fields_fall_back_to_defaults(client: TestClient) -> None:
@@ -403,6 +412,9 @@ def test_ai_settings_reject_invalid_values(client: TestClient) -> None:
     assert client.put(SETTINGS_URL, json={"base_url": "not-a-url"}).status_code == 422
     assert client.put(SETTINGS_URL, json={"base_url": "ftp://ai.test/v1"}).status_code == 422
     assert client.put(SETTINGS_URL, json={"product_system_prompt": "x" * 20_001}).status_code == 422
+    assert (
+        client.put(SETTINGS_URL, json={"assistant_system_prompt": "x" * 20_001}).status_code == 422
+    )
 
 
 def test_ai_base_url_validation_production_rules(monkeypatch: pytest.MonkeyPatch) -> None:

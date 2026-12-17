@@ -34,9 +34,9 @@ TAGS_METADATA: list[dict[str, Any]] = [
     {
         "name": "AI",
         "description": (
-            "AI connection settings shared by the owner and admins, the system "
-            "prompt, a connection test, and owner-only product analysis over an "
-            "OpenAI-compatible chat-completions endpoint."
+            "Owner-managed connection settings, a connection test, streamed "
+            "analysis reports, persisted history, and the panel chat assistant "
+            "over an OpenAI-compatible chat-completions endpoint."
         ),
     },
     {"name": "Dashboard", "description": "Aggregated catalog, stock, and competitor metrics."},

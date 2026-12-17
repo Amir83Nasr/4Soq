@@ -55,6 +55,7 @@ from app.schemas import (
     AnalysisHistoryScope,
     AnalysisHistoryUpdateIn,
     AnalysisReportOut,
+    AssistantChatIn,
     DashboardAnalysisIn,
     ProductAnalysisReportOut,
     ReportAnalysisIn,
@@ -68,6 +69,7 @@ from app.services import (
     AIStream,
     AnalysisHistoryService,
     AnalysisReportService,
+    AssistantService,
     DashboardAnalysisService,
     ProductAnalysisProductNotFoundError,
     ProductAnalysisReportService,
@@ -233,6 +235,7 @@ def update_ai_settings(
         product_system_prompt=payload.product_system_prompt,
         dashboard_system_prompt=payload.dashboard_system_prompt,
         report_system_prompt=payload.report_system_prompt,
+        assistant_system_prompt=payload.assistant_system_prompt,
     )
     return AISettingsOut.model_validate(view)
 
@@ -298,6 +301,62 @@ def stream_ai_connection(
 ) -> StreamingResponse:
     try:
         stream = AIService(session).stream([{"role": "user", "content": payload.prompt}])
+    except AINotConfiguredError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from None
+    return StreamingResponse(
+        _stream_events(stream),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post(
+    "/chat",
+    response_class=StreamingResponse,
+    response_model=None,
+    summary="Chat with the panel assistant",
+    description=(
+        "Streams a Persian answer about the panel as Server-Sent Events. The "
+        "request carries only the conversation messages (`user`/`assistant`, "
+        "last from the user); the backend builds a bounded panel snapshot "
+        "(dashboard activity, catalog, competitor gaps, query-matched products, "
+        "sale plans, categories, settings) and prepends it to the system prompt, "
+        "so the client cannot inject data or a system prompt. Returns `503` "
+        "before the stream when the connection is not configured. Owner and "
+        "admin only; viewers receive `403`."
+    ),
+    responses={
+        200: {
+            "description": "SSE stream of delta/done/error events.",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        },
+        403: FORBIDDEN,
+        422: VALIDATION_ERROR,
+        503: SERVICE_UNAVAILABLE,
+    },
+)
+def stream_assistant_chat(
+    payload: AssistantChatIn,
+    _admin: Admin = Depends(require_admin),  # noqa: B008
+    session: Session = Depends(get_db_readonly),  # noqa: B008
+) -> StreamingResponse:
+    ai = AIService(session)
+    view = ai.get_view()
+    if not view["configured"]:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=AI_NOT_CONFIGURED_MESSAGE,
+        )
+    try:
+        stream = AssistantService(session).stream(
+            payload.messages,
+            system_prompt=str(view["assistant_system_prompt"]),
+        )
     except AINotConfiguredError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)

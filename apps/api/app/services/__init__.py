@@ -13,6 +13,7 @@ from app.services.analysis_prompts import (
     report_analysis_prompt,
 )
 from app.services.analysis_reports import AnalysisHistoryService, AnalysisReportService
+from app.services.assistant import AssistantService
 from app.services.auth import LOGIN_ERROR, AuthService
 from app.services.backups import (
     BackupRequestError,
@@ -72,6 +73,7 @@ __all__ = [
     "AIStream",
     "AnalysisHistoryService",
     "AnalysisReportService",
+    "AssistantService",
     "dashboard_analysis_prompt",
     "product_analysis_prompt",
     "report_analysis_prompt",

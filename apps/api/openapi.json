@@ -338,6 +338,83 @@
         ]
       }
     },
+    "/api/v1/ai/chat": {
+      "post": {
+        "tags": [
+          "AI"
+        ],
+        "summary": "Chat with the panel assistant",
+        "description": "Streams a Persian answer about the panel as Server-Sent Events. The request carries only the conversation messages (`user`/`assistant`, last from the user); the backend builds a bounded panel snapshot (dashboard activity, catalog, competitor gaps, query-matched products, sale plans, categories, settings) and prepends it to the system prompt, so the client cannot inject data or a system prompt. Returns `503` before the stream when the connection is not configured. Owner and admin only; viewers receive `403`.",
+        "operationId": "stream_assistant_chat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantChatIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "SSE stream of delta/done/error events.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session cookie (`unauthorized`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the account role is not allowed to perform this action (`forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The requested integration is not configured or temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/ai/products/{product_id}/analysis": {
       "post": {
         "tags": [
@@ -5972,6 +6049,19 @@
             ],
             "title": "Report System Prompt",
             "description": "Report-analysis system prompt; an empty string restores the default."
+          },
+          "assistant_system_prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant System Prompt",
+            "description": "Assistant chat system prompt; an empty string restores the default."
           }
         },
         "type": "object",
@@ -6012,6 +6102,11 @@
             "title": "Report System Prompt",
             "description": "Effective system prompt for report analysis (stored or built-in default)."
           },
+          "assistant_system_prompt": {
+            "type": "string",
+            "title": "Assistant System Prompt",
+            "description": "Effective system prompt for the assistant chat (stored or built-in default)."
+          },
           "api_key_set": {
             "type": "boolean",
             "title": "Api Key Set",
@@ -6030,6 +6125,7 @@
           "product_system_prompt",
           "dashboard_system_prompt",
           "report_system_prompt",
+          "assistant_system_prompt",
           "api_key_set",
           "configured"
         ],
@@ -6333,6 +6429,55 @@
         ],
         "title": "AnalysisReportOut",
         "description": "The last complete AI report saved for one analysis context."
+      },
+      "AssistantChatIn": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/AssistantChatMessageIn"
+            },
+            "type": "array",
+            "maxItems": 40,
+            "minItems": 1,
+            "title": "Messages",
+            "description": "Conversation messages, oldest first; the last message must be from the user."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "messages"
+        ],
+        "title": "AssistantChatIn",
+        "description": "Conversation history for one assistant reply."
+      },
+      "AssistantChatMessageIn": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "description": "`user` or `assistant`."
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Content",
+            "description": "Message text."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "AssistantChatMessageIn",
+        "description": "One message of the panel assistant conversation."
       },
       "BackupOut": {
         "properties": {
@@ -9964,7 +10109,7 @@
     },
     {
       "name": "AI",
-      "description": "AI connection settings shared by the owner and admins, the system prompt, a connection test, and owner-only product analysis over an OpenAI-compatible chat-completions endpoint."
+      "description": "Owner-managed connection settings, a connection test, streamed analysis reports, persisted history, and the panel chat assistant over an OpenAI-compatible chat-completions endpoint."
     },
     {
       "name": "Dashboard",

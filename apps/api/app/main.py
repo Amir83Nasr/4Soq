@@ -66,7 +66,10 @@ _FIELD_LABELS: dict[str, str] = {
     "product_system_prompt": "دستور سیستمی تحلیل کالا",
     "dashboard_system_prompt": "دستور سیستمی تحلیل داشبورد",
     "report_system_prompt": "دستور سیستمی تحلیل گزارش",
+    "assistant_system_prompt": "دستور سیستمی دستیار هوشمند",
     "prompt": "متن آزمایش",
+    "messages": "پیام‌ها",
+    "content": "متن پیام",
 }
 
 

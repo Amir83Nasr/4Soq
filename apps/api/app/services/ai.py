@@ -30,6 +30,7 @@ from app.integrations.openai_compatible import (
 from app.models.ai import AIConfig
 from app.repositories import AIConfigRepository
 from app.services.analysis_prompts import (
+    ASSISTANT_SYSTEM_PROMPT,
     DASHBOARD_SYSTEM_PROMPT,
     PRODUCT_SYSTEM_PROMPT,
     REPORT_SYSTEM_PROMPT,
@@ -78,6 +79,7 @@ class EffectiveAIConfig:
     product_system_prompt: str
     dashboard_system_prompt: str
     report_system_prompt: str
+    assistant_system_prompt: str
 
     @property
     def configured(self) -> bool:
@@ -128,6 +130,10 @@ class AIService:
                 row.report_system_prompt if row is not None else "",
                 REPORT_SYSTEM_PROMPT,
             ),
+            assistant_system_prompt=_prompt_or_default(
+                row.assistant_system_prompt if row is not None else "",
+                ASSISTANT_SYSTEM_PROMPT,
+            ),
         )
 
     def get_view(self) -> dict[str, object]:
@@ -139,6 +145,7 @@ class AIService:
             "product_system_prompt": effective.product_system_prompt,
             "dashboard_system_prompt": effective.dashboard_system_prompt,
             "report_system_prompt": effective.report_system_prompt,
+            "assistant_system_prompt": effective.assistant_system_prompt,
             "api_key_set": bool(effective.api_key),
             "configured": effective.configured,
         }
@@ -152,6 +159,7 @@ class AIService:
         product_system_prompt: str | None = None,
         dashboard_system_prompt: str | None = None,
         report_system_prompt: str | None = None,
+        assistant_system_prompt: str | None = None,
     ) -> dict[str, object]:
         row = self._config.ensure()
         base_url_changed = False
@@ -169,6 +177,8 @@ class AIService:
             row.dashboard_system_prompt = dashboard_system_prompt.strip()
         if report_system_prompt is not None:
             row.report_system_prompt = report_system_prompt.strip()
+        if assistant_system_prompt is not None:
+            row.assistant_system_prompt = assistant_system_prompt.strip()
         if api_key is not None and api_key != "":
             row.api_key = api_key
         elif base_url_changed:
