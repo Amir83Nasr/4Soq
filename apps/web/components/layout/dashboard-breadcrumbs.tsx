@@ -15,6 +15,7 @@ import {
 
 const breadcrumbLabels: Record<string, string> = {
   dashboard: "داشبورد",
+  assistant: "دستیار هوشمند",
   products: "محصولات",
   reports: "گزارش‌ها",
   sales: "گزارش فروش",

@@ -10,6 +10,7 @@ test("unauthenticated routes land on the Persian RTL login page", async ({
     "/",
     "/products",
     "/dashboard",
+    "/assistant",
     "/settings",
     "/pricing",
     "/settings/sync",

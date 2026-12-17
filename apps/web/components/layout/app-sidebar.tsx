@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import {
+  Bot,
   ChartColumn,
   ChevronDown,
   ClipboardList,
@@ -49,6 +50,8 @@ type NavItem = {
   // Omitted until the module has a route; rendered as a "coming soon" entry.
   href?: string
   ownerOnly?: boolean
+  // Hidden from read-only viewer accounts (AI generation is management-only).
+  adminOnly?: boolean
   // Submenu entries turn the item into a collapsible group instead of a link.
   children?: {
     href: string
@@ -75,6 +78,12 @@ const NAV: NavGroup[] = [
       { href: "/products", label: "محصولات", icon: Package },
       { href: "/sales-plans", label: "پلن‌های فروش", icon: ClipboardList },
       { href: "/reports", label: "گزارش‌ها", icon: ChartColumn },
+      {
+        href: "/assistant",
+        label: "دستیار هوشمند",
+        icon: Bot,
+        adminOnly: true,
+      },
     ],
   },
   {
@@ -125,6 +134,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
       ...group,
       items: group.items
         .filter((item) => !item.ownerOnly || isOwner(role))
+        .filter((item) => !item.adminOnly || canManage)
         .map((item) =>
           item.children
             ? {

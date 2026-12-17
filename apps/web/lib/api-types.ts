@@ -286,6 +286,7 @@ export interface AISettings {
   product_system_prompt: string
   dashboard_system_prompt: string
   report_system_prompt: string
+  assistant_system_prompt: string
   api_key_set: boolean
   configured: boolean
 }
@@ -299,6 +300,7 @@ export interface AISettingsUpdate {
   product_system_prompt?: string
   dashboard_system_prompt?: string
   report_system_prompt?: string
+  assistant_system_prompt?: string
 }
 
 export interface AITestResult {
@@ -313,6 +315,12 @@ export interface AIStreamDone {
   latency_ms: number
   /** Set when the completed report was saved server-side. */
   generated_at?: string
+}
+
+/** One message in the panel assistant conversation. */
+export interface AssistantChatMessage {
+  role: "user" | "assistant"
+  content: string
 }
 
 /** Last complete AI report saved for one product. */

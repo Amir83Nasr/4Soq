@@ -24,6 +24,7 @@ export function AISettingsForm() {
   const [productPrompt, setProductPrompt] = useState("")
   const [dashboardPrompt, setDashboardPrompt] = useState("")
   const [reportPrompt, setReportPrompt] = useState("")
+  const [assistantPrompt, setAssistantPrompt] = useState("")
   const [apiKeySet, setApiKeySet] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -37,6 +38,7 @@ export function AISettingsForm() {
     setProductPrompt(data.product_system_prompt ?? "")
     setDashboardPrompt(data.dashboard_system_prompt ?? "")
     setReportPrompt(data.report_system_prompt ?? "")
+    setAssistantPrompt(data.assistant_system_prompt ?? "")
     setApiKeySet(data.api_key_set)
     setApiKey("")
   }
@@ -72,6 +74,7 @@ export function AISettingsForm() {
         product_system_prompt: productPrompt,
         dashboard_system_prompt: dashboardPrompt,
         report_system_prompt: reportPrompt,
+        assistant_system_prompt: assistantPrompt,
       })
       apply(data)
       toast.success("تنظیمات هوش مصنوعی ذخیره شد.")
@@ -171,9 +174,7 @@ export function AISettingsForm() {
         </label>
       </div>
       <div className="flex flex-col gap-2 border-t border-border/70 pt-4">
-        <h2 className="text-sm font-semibold">
-          دستورهای سیستمی تحلیل‌های هوش مصنوعی
-        </h2>
+        <h2 className="text-sm font-semibold">دستورهای سیستمی هوش مصنوعی</h2>
         <p className="text-xs leading-6 text-muted-foreground">
           هر بخش متن جداگانه خود را به‌عنوان System Prompt به مدل می‌فرستد. خالی
           گذاشتن هر فیلد، متن پیش‌فرض آن بخش را برمی‌گرداند.
@@ -226,6 +227,23 @@ export function AISettingsForm() {
           <span className="text-xs text-muted-foreground">
             برای تحلیل گزارش فیلترشده فروش یا خرید با مدل‌ها، دسته‌بندی‌ها و محصولات
             کلیدی.
+          </span>
+        </label>
+        <label className="flex flex-col gap-1.5">
+          <span className="text-sm font-medium">
+            دستور سیستمی دستیار هوشمند
+          </span>
+          <Textarea
+            dir="rtl"
+            rows={8}
+            value={assistantPrompt}
+            onChange={(e) => setAssistantPrompt(e.target.value)}
+            aria-label="دستور سیستمی دستیار هوشمند"
+            className="min-h-44 text-xs leading-6"
+          />
+          <span className="text-xs text-muted-foreground">
+            برای گفتگوی دستیار هوشمند درباره داده‌های زنده پنل؛ داده‌های پنل
+            به‌صورت خودکار به انتهای متن اضافه می‌شوند.
           </span>
         </label>
       </div>

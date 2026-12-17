@@ -23,6 +23,7 @@ import type {
   AnalysisHistoryScope,
   AnalysisReport,
   ApiError,
+  AssistantChatMessage,
   BackupRecord,
   BackupSettings,
   BackupSettingsUpdate,
@@ -359,6 +360,17 @@ export const api = {
     signal?: AbortSignal
   ) {
     return streamAIRequest("/api/v1/ai/stream", { prompt }, handlers, signal)
+  },
+  /**
+   * SSE stream of a panel-assistant reply. The backend builds the live panel
+   * context; the client sends only the conversation messages.
+   */
+  streamAssistantChat(
+    messages: AssistantChatMessage[],
+    handlers: AIStreamHandlers,
+    signal?: AbortSignal
+  ) {
+    return streamAIRequest("/api/v1/ai/chat", { messages }, handlers, signal)
   },
   /**
    * Owner-only SSE stream of one product's analysis. The backend builds the
