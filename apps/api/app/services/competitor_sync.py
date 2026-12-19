@@ -15,6 +15,7 @@ status endpoint (served by either API worker) can report live progress.
 from __future__ import annotations
 
 import logging
+import queue
 import threading
 import time
 from collections.abc import Callable
@@ -31,7 +32,15 @@ from app.integrations.competitor_prices import new_client
 from app.models.competitor import CompetitorListing, CompetitorSyncState
 from app.repositories.competitor import CompetitorRepository
 from app.repositories.competitor_sync import CompetitorSyncStateRepository
-from app.services.competitor_check import apply_competitor_check as _apply_check
+from app.services.competitor_check import (
+    RunFetchCache,
+    execute_competitor_fetch,
+    prepare_competitor_check,
+    record_competitor_check,
+)
+from app.services.competitor_check import (
+    apply_competitor_check as _apply_check,
+)
 
 log = logging.getLogger("charsooq.competitors")
 
@@ -39,13 +48,14 @@ LOCK_SECONDS = 30 * 60
 # How often a running refresh publishes progress and extends its lock. The
 # panel polls the status every 2s, so this is the freshest useful cadence.
 PROGRESS_FLUSH_SECONDS = 2.0
-# One worker per store group; the store set is small and fixed by the catalog
+# One worker group per store; the store set is small and fixed by the catalog
 # sections (digikala, technolife, sofa, digifresh). Spacing inside a
 # store still comes from its own politeness slot, so overlapping stores is safe.
 MAX_WORKERS = 4
-# Two in-flight requests per store keep the nominal rate when one page takes
-# longer than the store's slot; the slot still spaces request starts.
-WORKERS_PER_STORE = 2
+# Four workers per store pull from a shared queue so slow redirect chains or
+# request timeouts never leave a store idle past its politeness slot; the slot
+# itself still strictly spaces request starts.
+WORKERS_PER_STORE = 4
 
 Outcome = Literal["success", "failed", "blocked"]
 
@@ -174,11 +184,8 @@ class CompetitorSyncService:
             # Work through the most outdated links first, so a time-budget stop
             # (manual runs) still refreshes what the user most needs.
             active.sort(key=_last_success_sort_key)
-            deadline = (
-                time.monotonic() + get_settings().competitor_manual_budget_seconds
-                if force
-                else None
-            )
+            budget = get_settings().competitor_manual_budget_seconds
+            deadline = time.monotonic() + budget if force and budget > 0 else None
             self._progress(acquired_at, total=len(active), done=0, updated=0, failed=0, blocked=0)
             results, partial = self._check_many(
                 active, force=force, acquired_at=acquired_at, deadline=deadline
@@ -248,17 +255,19 @@ class CompetitorSyncService:
         acquired_at: datetime,
         deadline: float | None = None,
     ) -> tuple[dict[int, Outcome], bool]:
-        """Refresh links with up to two workers per store.
+        """Refresh links with up to ``WORKERS_PER_STORE`` workers per store.
 
-        Each store's queue is split round-robin across ``WORKERS_PER_STORE``
-        workers, so a page that takes longer than the store's slot does not
-        delay the next request's start. The slot reservation in
-        ``fetch_competitor_price`` still spaces starts, so the request rate is
-        unchanged. Stores and workers run in parallel.
+        Each store's links sit in a shared queue (oldest first) consumed by
+        ``min(WORKERS_PER_STORE, len(listing_ids))`` workers, so a slow page
+        or timeout never blocks other links and no worker exits early while
+        sibling links remain. The slot reservation in
+        ``fetch_competitor_price`` still spaces request starts, so the request
+        rate never exceeds the configured limit.
 
         With no session factory (tests and direct callers) the check stays
-        sequential on the caller's Session. With a factory, each group owns a
-        separate Session — SQLAlchemy Sessions are not thread-safe.
+        sequential on the caller's Session. With a factory, workers open a
+        short Session only to read the target and persist the outcome — zero DB
+        connections stay checked out during network waits or politeness sleeps.
 
         ``deadline`` (monotonic) stops the workers before their next link once
         the time budget is spent; the returned flag is True only when links
@@ -266,10 +275,16 @@ class CompetitorSyncService:
         """
         if not rows:
             return {}, False
+        run_cache = RunFetchCache()
         if self._session_factory is None:
             return (
                 {
-                    row.id: self._check_one(self._session, row.id, use_cache=not force)
+                    row.id: self._check_one(
+                        self._session,
+                        row.id,
+                        use_cache=not force,
+                        run_cache=run_cache,
+                    )
                     for row in rows
                 },
                 False,
@@ -278,12 +293,13 @@ class CompetitorSyncService:
         by_store: dict[str, list[int]] = {}
         for row in rows:
             by_store.setdefault(row.store, []).append(row.id)
-        tasks: list[tuple[str, list[int]]] = []
+        tasks: list[tuple[str, queue.Queue[int]]] = []
         for store, listing_ids in by_store.items():
-            for offset in range(WORKERS_PER_STORE):
-                chunk = listing_ids[offset::WORKERS_PER_STORE]
-                if chunk:
-                    tasks.append((store, chunk))
+            pending_ids: queue.Queue[int] = queue.Queue()
+            for listing_id in listing_ids:
+                pending_ids.put(listing_id)
+            for _ in range(min(WORKERS_PER_STORE, len(listing_ids))):
+                tasks.append((store, pending_ids))
         outcomes: dict[int, Outcome] = {}
         progress = _ProgressCounter()
         stop = threading.Event()
@@ -293,12 +309,13 @@ class CompetitorSyncService:
             futures = {
                 pool.submit(
                     self._check_store,
-                    listing_ids,
+                    pending_ids,
                     use_cache=not force,
                     on_done=progress.increment,
                     stop=stop,
+                    run_cache=run_cache,
                 ): store
-                for store, listing_ids in tasks
+                for store, pending_ids in tasks
             }
             pending = set(futures)
             # Wait in slices so the row publishes progress and extends its
@@ -321,29 +338,89 @@ class CompetitorSyncService:
 
     def _check_store(
         self,
-        listing_ids: list[int],
+        pending_ids: queue.Queue[int],
         *,
         use_cache: bool = True,
         on_done: Callable[[Outcome], None] | None = None,
         stop: threading.Event | None = None,
+        run_cache: RunFetchCache | None = None,
     ) -> dict[int, Outcome]:
         factory = self._session_factory
         if factory is None:  # pragma: no cover — guarded by _check_many
             raise RuntimeError("session factory is required for concurrent checks")
         results: dict[int, Outcome] = {}
-        # One Session and one keep-alive HTTP client per chunk:
-        # sequential use inside a single thread, isolated from every other
-        # chunk's transaction, and no new TLS handshake for every link.
-        with factory() as session, new_client() as client:
-            for listing_id in listing_ids:
+        # One keep-alive HTTP client per worker thread: no new TLS handshake
+        # per link, and short per-link DB sessions so no connection stays
+        # checked out while waiting on politeness slots or external HTTP.
+        with new_client() as client:
+            while True:
                 if stop is not None and stop.is_set():
                     break
-                outcome = self._check_one(session, listing_id, use_cache=use_cache, client=client)
+                try:
+                    listing_id = pending_ids.get_nowait()
+                except queue.Empty:
+                    break
+                outcome = self._check_one_detached(
+                    factory,
+                    listing_id,
+                    use_cache=use_cache,
+                    client=client,
+                    run_cache=run_cache,
+                )
                 results[listing_id] = outcome
-                session.commit()
                 if on_done is not None:
                     on_done(outcome)
         return results
+
+    @staticmethod
+    def _check_one_detached(
+        factory: Callable[[], Session],
+        listing_id: int,
+        *,
+        use_cache: bool = True,
+        client: httpx.Client | None = None,
+        run_cache: RunFetchCache | None = None,
+    ) -> Outcome:
+        with factory() as session:
+            repo = CompetitorRepository(session)
+            row = repo.get(listing_id)
+            if row is None or not row.is_active:
+                return "failed"
+            target = prepare_competitor_check(row, datetime.now(UTC))
+            if target is None:
+                repo.flush()
+                session.commit()
+                return "blocked"
+        # No DB connection is held while waiting on politeness slots or HTTP.
+        outcome = execute_competitor_fetch(
+            target,
+            use_cache=use_cache,
+            client=client,
+            run_cache=run_cache,
+        )
+        with factory() as session:
+            repo = CompetitorRepository(session)
+            row = repo.get(listing_id)
+            if (
+                row is None
+                or not row.is_active
+                or row.store != target.store
+                or row.url != target.url
+                or row.size_label != target.original_size_label
+            ):
+                return "failed"
+            ok = record_competitor_check(
+                row,
+                datetime.now(UTC),
+                outcome,
+                was_blocked=target.was_blocked,
+            )
+            repo.flush()
+            status = row.status
+            session.commit()
+        if ok:
+            return "success"
+        return "blocked" if status == "blocked" else "failed"
 
     @staticmethod
     def _check_one(
@@ -352,12 +429,19 @@ class CompetitorSyncService:
         *,
         use_cache: bool = True,
         client: httpx.Client | None = None,
+        run_cache: RunFetchCache | None = None,
     ) -> Outcome:
         repo = CompetitorRepository(session)
         row = repo.get(listing_id)
         if row is None or not row.is_active:
             return "failed"
-        ok = _apply_check(row, datetime.now(UTC), use_cache=use_cache, client=client)
+        ok = _apply_check(
+            row,
+            datetime.now(UTC),
+            use_cache=use_cache,
+            client=client,
+            run_cache=run_cache,
+        )
         repo.flush()
         if ok:
             return "success"

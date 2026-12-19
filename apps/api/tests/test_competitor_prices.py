@@ -1359,21 +1359,28 @@ def test_manual_refresh_checks_the_oldest_links_first(
 def test_manual_time_budget_stops_with_links_left(
     client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
 ) -> None:
-    """A spent budget stops a store worker before its next queued link."""
+    """A positive budget stops store workers before their next queued link."""
+    import queue
+
     login(client)
     service = CompetitorSyncService(db_session, session_factory=lambda: db_session)
     acquired_at = service.acquire()
 
     def fake_check_store(
-        listing_ids: list[int],
+        pending_ids: queue.Queue[int],
         *,
         use_cache: bool,
         on_done: Any,
         stop: Any,
+        run_cache: Any = None,
     ) -> dict[int, str]:
         results: dict[int, str] = {}
-        for listing_id in listing_ids:
+        while True:
             if stop is not None and stop.is_set():
+                break
+            try:
+                listing_id = pending_ids.get_nowait()
+            except queue.Empty:
                 break
             time.sleep(0.05)
             results[listing_id] = "success"
@@ -1382,7 +1389,7 @@ def test_manual_time_budget_stops_with_links_left(
 
     monkeypatch.setattr(service, "_check_store", fake_check_store)
     monkeypatch.setattr("app.services.competitor_sync.PROGRESS_FLUSH_SECONDS", 0.01)
-    rows: list[Any] = [SimpleNamespace(id=index, store="digikala") for index in range(4)]
+    rows: list[Any] = [SimpleNamespace(id=index, store="digikala") for index in range(8)]
     results, partial = service._check_many(
         rows,
         force=True,
@@ -1390,16 +1397,16 @@ def test_manual_time_budget_stops_with_links_left(
         deadline=time.monotonic() + 0.01,
     )
     assert partial is True
-    assert len(results) == 2
+    assert 0 < len(results) < len(rows)
 
     service._state.record_result(
         acquired_at=acquired_at,
         attempted_at=acquired_at,
         success_at=datetime.now(UTC),
         checked=len(results),
-        updated=2,
+        updated=len(results),
         failed=0,
-        skipped=2,
+        skipped=len(rows) - len(results),
         partial=partial,
         blocked=0,
     )
@@ -1407,6 +1414,284 @@ def test_manual_time_budget_stops_with_links_left(
     assert body["last_partial"] is True
     assert body["last_blocked"] == 0
     service._state.release(acquired_at=acquired_at, success=True)
+
+
+def test_manual_refresh_has_no_cutoff_when_budget_is_zero(
+    client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
+) -> None:
+    """Budget=0 disables the manual-run deadline so all links finish."""
+    _seed_two_products_with_links(client)
+    monkeypatch.setattr(
+        "app.services.competitor_sync.get_settings",
+        lambda: SimpleNamespace(
+            competitor_price_ttl_hours=24,
+            competitor_manual_budget_seconds=0,
+        ),
+    )
+    seen_deadlines: list[float | None] = []
+    service = CompetitorSyncService(db_session)
+    original_check_many = service._check_many
+
+    def spy_check_many(
+        rows: Any,
+        *,
+        force: bool = False,
+        acquired_at: datetime,
+        deadline: float | None = None,
+    ) -> Any:
+        seen_deadlines.append(deadline)
+        return original_check_many(rows, force=force, acquired_at=acquired_at, deadline=deadline)
+
+    monkeypatch.setattr(service, "_check_many", spy_check_many)
+    monkeypatch.setattr(
+        "app.services.competitor_check.fetch_competitor_price",
+        lambda _store, _url, **_kwargs: FetchedPrice(Decimal("27000000"), "IRR", True),
+    )
+    result = service.run(force=True)
+    assert seen_deadlines == [None]
+    assert result.checked == 2
+    assert service.state().last_partial is False
+
+
+def test_manual_refresh_deduplicates_digifresh_urls_within_one_run(
+    client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
+) -> None:
+    """Two DigiFresh sizes on the same URL share one fetch per manual run."""
+    from app.models.catalog import Product
+
+    login(client)
+    p1 = client.post(
+        "/api/v1/products",
+        json={"name": "فرش 6متری طرح نگین", "sku": "RUG-6", "price": 10000000},
+    ).json()
+    p2 = client.post(
+        "/api/v1/products",
+        json={"name": "فرش 12متری طرح نگین", "sku": "RUG-12", "price": 20000000},
+    ).json()
+    for pid in (p1["id"], p2["id"]):
+        product = db_session.get(Product, pid)
+        assert product is not None
+        product.main_group_name = "فرش ماشینی"
+    db_session.commit()
+    shared_url = "https://www.digifarsh.com/product/negin-carpet/"
+    assert (
+        client.post(
+            f"/api/v1/products/{p1['id']}/competitors",
+            json={"store": "digifresh", "url": shared_url},
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"/api/v1/products/{p2['id']}/competitors",
+            json={"store": "digifresh", "url": shared_url},
+        ).status_code
+        == 201
+    )
+
+    calls: list[str | None] = []
+    sizes = (
+        prices.DigifreshSize("فرش 6 متری", Decimal("9000000"), True),
+        prices.DigifreshSize("فرش 12 متری", Decimal("18000000"), False),
+    )
+
+    def tracking_fetch(
+        store: str,
+        url: str,
+        *,
+        size_hint: str | None = None,
+        use_cache: bool = True,
+        client: object | None = None,
+    ) -> FetchedPrice:
+        assert store == "digifresh"
+        assert url == shared_url
+        assert use_cache is False
+        calls.append(size_hint)
+        return prices.pick_digifresh_price(sizes, size_hint, observed_at=datetime.now(UTC))
+
+    monkeypatch.setattr("app.services.competitor_check.fetch_competitor_price", tracking_fetch)
+    result = CompetitorSyncService(db_session).run(force=True)
+    assert (result.checked, result.updated, result.failed) == (2, 2, 0)
+    assert len(calls) == 1
+
+    first_row = (
+        db_session.query(CompetitorListing).filter(CompetitorListing.product_id == p1["id"]).one()
+    )
+    second_row = (
+        db_session.query(CompetitorListing).filter(CompetitorListing.product_id == p2["id"]).one()
+    )
+    assert first_row.fetched_price == Decimal("9000000")
+    assert second_row.fetched_price == Decimal("18000000")
+
+    # A second manual run starts with a fresh RunFetchCache and hits the network again.
+    CompetitorSyncService(db_session).run(force=True)
+    assert len(calls) == 2
+
+
+def test_detached_worker_releases_session_during_fetch(
+    client: TestClient, monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    """Each worker closes its DB session before calling the store."""
+    _seed_two_products_with_links(client)
+    engine = _thread_safe_engine(tmp_path)
+    base_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+    thread_local = threading.local()
+    observed_during_fetch: list[int] = []
+    observed_lock = threading.Lock()
+
+    class TrackingSession:
+        def __init__(self) -> None:
+            self._inner = base_factory()
+
+        def __enter__(self) -> Session:
+            thread_local.open = getattr(thread_local, "open", 0) + 1
+            return self._inner.__enter__()
+
+        def __exit__(self, *args: object) -> Any:
+            thread_local.open = getattr(thread_local, "open", 0) - 1
+            return self._inner.__exit__(*args)  # type: ignore[arg-type]
+
+    def tracking_fetch(_store: str, _url: str, **_kwargs: object) -> FetchedPrice:
+        with observed_lock:
+            observed_during_fetch.append(getattr(thread_local, "open", 0))
+        return FetchedPrice(Decimal("27000000"), "IRR", True, datetime.now(UTC))
+
+    monkeypatch.setattr("app.services.competitor_check.fetch_competitor_price", tracking_fetch)
+    with base_factory() as session:
+        result = CompetitorSyncService(
+            session,
+            session_factory=TrackingSession,  # type: ignore[arg-type]
+        ).run(force=True)
+    assert (result.checked, result.updated, result.failed) == (2, 2, 0)
+    assert observed_during_fetch == [0, 0]
+
+
+def test_redirect_cache_skips_hops_and_invalidates_on_404(monkeypatch: MonkeyPatch) -> None:
+    """A resolved canonical URL is reused on the next check and dropped on 404."""
+    _stub_settings(monkeypatch)
+    monkeypatch.setattr(prices, "_assert_public_dns", lambda _host: None)
+    monkeypatch.setattr(prices, "_robots_allows", lambda _url, **_kwargs: None)
+    monkeypatch.setattr(prices, "_acquire_slot", lambda _key: None)
+    prices._redirect_cache.clear()
+    prices._page_cache.clear()
+
+    origin = "https://www.technolife.ir/product-999/"
+    slug = "https://www.technolife.com/product-999/slug"
+    body = (
+        b'<html><script type="application/ld+json">'
+        b'{"@type":"Product","offers":{"price":50000000,"priceCurrency":"IRR",'
+        b'"availability":"https://schema.org/InStock"}}</script></html>'
+    )
+    requested: list[str] = []
+
+    class RecordingClient(_FakeStreamClient):
+        def stream(self, _method: str, url: str, **_kwargs: Any) -> Any:
+            requested.append(url)
+            return super().stream(_method, url, **_kwargs)
+
+    _FakeStreamClient.routes = {
+        origin: _FakeStreamResponse(301, slug, b""),
+        slug: _FakeStreamResponse(200, None, body),
+    }
+    monkeypatch.setattr(prices.httpx, "Client", RecordingClient)
+    try:
+        prices.fetch_competitor_price("technolife", origin, use_cache=False)
+        assert requested == [origin, slug]
+
+        requested.clear()
+        prices.fetch_competitor_price("technolife", origin, use_cache=False)
+        assert requested == [slug]
+
+        # If the cached canonical URL disappears, invalidate it and retry origin.
+        new_slug = "https://www.technolife.com/product-999/new-slug"
+        _FakeStreamClient.routes = {
+            origin: _FakeStreamResponse(301, new_slug, b""),
+            slug: _FakeStreamResponse(404, None, b""),
+            new_slug: _FakeStreamResponse(200, None, body),
+        }
+        requested.clear()
+        prices.fetch_competitor_price("technolife", origin, use_cache=False)
+        assert requested == [slug, origin, new_slug]
+        assert prices._redirect_get(origin) == new_slug
+    finally:
+        prices._redirect_cache.clear()
+
+
+def test_robots_fetch_is_single_flight_per_host(monkeypatch: MonkeyPatch) -> None:
+    """Concurrent workers on a cold cache share one robots.txt fetch."""
+    prices._robot_cache.clear()
+    prices._robot_locks.clear()
+    calls = 0
+    calls_lock = threading.Lock()
+
+    def slow_request(_url: str, **_kwargs: Any) -> tuple[int, str, str]:
+        nonlocal calls
+        with calls_lock:
+            calls += 1
+        time.sleep(0.05)
+        return 200, "User-agent: *\nAllow: /\n", "https://www.technolife.com/robots.txt"
+
+    monkeypatch.setattr(prices, "_request", slow_request)
+    threads = [
+        threading.Thread(
+            target=prices._robots_allows,
+            args=("https://www.technolife.com/product-1/",),
+        )
+        for _ in range(4)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+    try:
+        assert calls == 1
+    finally:
+        prices._robot_cache.clear()
+        prices._robot_locks.clear()
+
+
+def test_run_fetch_cache_is_single_flight_under_concurrency(monkeypatch: MonkeyPatch) -> None:
+    """Two simultaneous requests for one URL wait and share one fetch."""
+    from app.services.competitor_check import CheckTarget, RunFetchCache, execute_competitor_fetch
+
+    calls = 0
+    calls_lock = threading.Lock()
+
+    def slow_fetch(_store: str, _url: str, **_kwargs: Any) -> FetchedPrice:
+        nonlocal calls
+        with calls_lock:
+            calls += 1
+        time.sleep(0.05)
+        return FetchedPrice(Decimal("123456"), "IRT", True, datetime.now(UTC))
+
+    monkeypatch.setattr("app.services.competitor_check.fetch_competitor_price", slow_fetch)
+    cache = RunFetchCache()
+    target = CheckTarget(
+        store="sofa",
+        url="https://sofamobl.com/product/chair/",
+        size_hint=None,
+        original_size_label=None,
+        was_blocked=False,
+    )
+    outcomes: list[Any] = []
+    outcomes_lock = threading.Lock()
+
+    def worker() -> None:
+        outcome = execute_competitor_fetch(target, use_cache=False, run_cache=cache)
+        with outcomes_lock:
+            outcomes.append(outcome)
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+    assert calls == 1
+    assert len(outcomes) == 4
+    assert all(
+        isinstance(item, FetchedPrice) and item.amount == Decimal("123456") for item in outcomes
+    )
 
 
 def test_store_interval_scales_from_the_base_setting(monkeypatch: MonkeyPatch) -> None:

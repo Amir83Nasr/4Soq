@@ -34,13 +34,17 @@ STORE_HOSTS: dict[str, frozenset[str]] = {
 }
 _lock = threading.Lock()
 _robot_cache: dict[str, tuple[float, RobotFileParser]] = {}
+_robot_locks: dict[str, threading.Lock] = {}
 _page_cache: dict[str, tuple[float, FetchedPrice]] = {}
 _dns_cache: dict[str, tuple[float, set[ipaddress.IPv4Address | ipaddress.IPv6Address]]] = {}
+_redirect_cache: dict[str, tuple[float, str]] = {}
 _host_last_request: dict[str, float] = {}
 _host_blocked_until: dict[str, float] = {}
 _PAGE_CACHE_TTL_SECONDS = 600
 _PAGE_CACHE_MAX_ENTRIES = 512
 _DNS_CACHE_TTL_SECONDS = 300
+_REDIRECT_CACHE_TTL_SECONDS = 24 * 3600
+_REDIRECT_CACHE_MAX_ENTRIES = 1024
 _REQUEST_TIMEOUT = httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0)
 _HTML_HEADERS = {"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml"}
 _ROBOTS_HEADERS = {"User-Agent": USER_AGENT, "Accept": "text/plain,*/*"}
@@ -214,6 +218,34 @@ def _cache_get(key: str) -> FetchedPrice | None:
         return entry[1]
 
 
+def _redirect_get(url: str) -> str | None:
+    with _lock:
+        entry = _redirect_cache.get(url)
+        if entry is None:
+            return None
+        if entry[0] <= time.monotonic():
+            del _redirect_cache[url]
+            return None
+        return entry[1]
+
+
+def _redirect_set(original: str, resolved: str) -> None:
+    if original == resolved:
+        return
+    with _lock:
+        now = time.monotonic()
+        for expired_key in [k for k, (expiry, _) in _redirect_cache.items() if expiry <= now]:
+            del _redirect_cache[expired_key]
+        while len(_redirect_cache) >= _REDIRECT_CACHE_MAX_ENTRIES:
+            _redirect_cache.pop(next(iter(_redirect_cache)))
+        _redirect_cache[original] = (now + _REDIRECT_CACHE_TTL_SECONDS, resolved)
+
+
+def _redirect_delete(url: str) -> None:
+    with _lock:
+        _redirect_cache.pop(url, None)
+
+
 def _cache_set(key: str, value: FetchedPrice) -> None:
     with _lock:
         now = time.monotonic()
@@ -267,7 +299,8 @@ def _request(
     client: httpx.Client | None = None,
     early_exit: bool = True,
 ) -> tuple[int, str, str]:
-    current = url
+    cached_target = _redirect_get(url) if html_only else None
+    current = cached_target or url
     attempt = 0
     owned = client is None
     # One client for the whole redirect chain: reuses TCP/TLS + connection
@@ -320,6 +353,10 @@ def _request(
                     "blocked", f"فروشگاه درخواست را محدود کرد (HTTP {status_code})"
                 )
             if 300 <= status_code < 400:
+                if cached_target is not None:
+                    # Drop the stale cached destination and walk from the saved URL once.
+                    _redirect_delete(url)
+                    cached_target = None
                 if not location:
                     break
                 current = urljoin(current, location)
@@ -339,11 +376,20 @@ def _request(
                     "unavailable", f"فروشگاه موقتاً پاسخ‌گو نیست (HTTP {status_code})"
                 )
             if status_code == 404:
+                if cached_target is not None:
+                    # Canonical slug may have changed; retry once from the original URL.
+                    _redirect_delete(url)
+                    cached_target = None
+                    current = url
+                    attempt = 0
+                    continue
                 raise PriceFetchError("not_found", "صفحهٔ محصول پیدا نشد")
             if status_code >= 400:
                 raise PriceFetchError("failed", f"دریافت صفحه ناموفق بود (HTTP {status_code})")
             if html_only and "html" not in content_type.lower():
                 raise PriceFetchError("unavailable", "محتوای لینک صفحهٔ محصول نیست")
+            if html_only:
+                _redirect_set(url, current)
             html = body.decode("utf-8", errors="replace")
             return status_code, html, current
         raise PriceFetchError("failed", "تعداد تغییرمسیرهای صفحه بیش از حد مجاز است")
@@ -364,32 +410,48 @@ def _robots_allows(url: str, client: httpx.Client | None = None) -> None:
     with _lock:
         entry = _robot_cache.get(host)
         if entry and entry[0] > time.monotonic():
-            parser = entry[1]
+            parser: RobotFileParser | None = entry[1]
+            host_lock: threading.Lock | None = None
         else:
             parser = None
-    if parser is None:
-        parser = RobotFileParser()
-        robots_url = f"https://{host}/robots.txt"
-        try:
-            # robots.txt must not consume the check's rate-limit slot: the
-            # page/API fetch below already spaces this logical check.
-            _, body, resolved_robots_url = _request(
-                robots_url, max_bytes=256_000, html_only=False, acquire_slot=False, client=client
-            )
-        except PriceFetchError as exc:
-            # No robots.txt (404) means crawling is allowed; anything else
-            # (network error, rate-limit, bot challenge) stays an availability
-            # or block problem rather than being mistaken for permission.
-            if exc.status == "not_found":
-                return
-            if exc.status == "blocked":
-                raise
-            raise PriceFetchError("unavailable", "قوانین robots.txt قابل بررسی نیست") from None
-        parser.set_url(resolved_robots_url)
-        parser.parse(body.splitlines())
-        with _lock:
-            _robot_cache[host] = (time.monotonic() + 3600, parser)
-    if not parser.can_fetch(USER_AGENT, url):
+            host_lock = _robot_locks.setdefault(host, threading.Lock())
+    if host_lock is not None:
+        # Single-flight per host so concurrent workers share one robots.txt
+        # fetch on a cold or expired cache instead of stampeding the store.
+        with host_lock:
+            with _lock:
+                entry = _robot_cache.get(host)
+                if entry and entry[0] > time.monotonic():
+                    parser = entry[1]
+            if parser is None:
+                parser = RobotFileParser()
+                robots_url = f"https://{host}/robots.txt"
+                try:
+                    # robots.txt must not consume the check's rate-limit slot:
+                    # the page/API fetch below already spaces this logical check.
+                    _, body, resolved_robots_url = _request(
+                        robots_url,
+                        max_bytes=256_000,
+                        html_only=False,
+                        acquire_slot=False,
+                        client=client,
+                    )
+                except PriceFetchError as exc:
+                    # No robots.txt (404) means crawling is allowed; anything
+                    # else stays an availability or block problem rather than
+                    # being mistaken for permission.
+                    if exc.status == "not_found":
+                        return
+                    if exc.status == "blocked":
+                        raise
+                    raise PriceFetchError(
+                        "unavailable", "قوانین robots.txt قابل بررسی نیست"
+                    ) from None
+                parser.set_url(resolved_robots_url)
+                parser.parse(body.splitlines())
+                with _lock:
+                    _robot_cache[host] = (time.monotonic() + 3600, parser)
+    if parser is not None and not parser.can_fetch(USER_AGENT, url):
         raise PriceFetchError("blocked", "robots.txt اجازهٔ بررسی این صفحه را نمی‌دهد")
 
 
@@ -783,6 +845,24 @@ def _digifresh_size_options(html: str) -> list[DigifreshSize]:
     return parser.options
 
 
+def pick_digifresh_price(
+    options: tuple[DigifreshSize, ...] | list[DigifreshSize],
+    size_hint: str | None = None,
+    *,
+    observed_at: datetime | None = None,
+) -> FetchedPrice:
+    """Pick the matching DigiFresh size option (or the page default)."""
+    sizes = tuple(options)
+    token = _size_token(size_hint) if size_hint else None
+    match = (
+        next((item for item in sizes if _size_token(item.label) == token), None)
+        if token is not None
+        else None
+    )
+    chosen = match or next((item for item in sizes if item.selected), sizes[0])
+    return FetchedPrice(chosen.amount, "IRT", True, observed_at=observed_at, sizes=sizes)
+
+
 def _parse_digifresh(html: str, size_hint: str | None = None) -> FetchedPrice | None:
     """Pick the discounted price of the size this link tracks.
 
@@ -795,16 +875,7 @@ def _parse_digifresh(html: str, size_hint: str | None = None) -> FetchedPrice | 
     """
     options = _digifresh_size_options(html)
     if options:
-        token = _size_token(size_hint) if size_hint else None
-        match = (
-            next((item for item in options if _size_token(item.label) == token), None)
-            if token is not None
-            else None
-        )
-        if match is not None:
-            return FetchedPrice(match.amount, "IRT", True, sizes=tuple(options))
-        selected = next((item for item in options if item.selected), options[0])
-        return FetchedPrice(selected.amount, "IRT", True, sizes=tuple(options))
+        return pick_digifresh_price(options, size_hint)
     return _parse_toman_labelled_irr(html)
 
 

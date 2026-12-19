@@ -272,10 +272,10 @@ services:
       <<: *api-runtime-env
       # --proxy-headers trusts forwarded headers only from web's fixed address.
       FORWARDED_ALLOW_IPS: ${CHARSOOQ_WEB_EDGE_IP:?set CHARSOOQ_WEB_EDGE_IP to the web fixed address on edge}
-      # Competitor refresh tuning; the host env file can override these.
-      COMPETITOR_REQUEST_INTERVAL_SECONDS: ${COMPETITOR_REQUEST_INTERVAL_SECONDS:-3}
+      # Competitor refresh tuning. Interval and manual-run budget intentionally
+      # stay on the app defaults (apps/api/app/core/config.py: 2s base interval,
+      # 0 = no manual-run cutoff) so a stale host env value cannot cap runs.
       COMPETITOR_PRICE_TTL_HOURS: ${COMPETITOR_PRICE_TTL_HOURS:-24}
-      COMPETITOR_MANUAL_BUDGET_SECONDS: ${COMPETITOR_MANUAL_BUDGET_SECONDS:-900}
     volumes:
       - backups:/var/backups/charsooq
     networks:

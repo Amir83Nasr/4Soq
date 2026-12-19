@@ -454,14 +454,16 @@ class Settings(DatabaseSettings):
     # identity. Empty means "use that bundled directory"; keep it empty in
     # Production, which never reads fixtures (see `resolved_fixture_dir`).
     parsina_fixture_dir: str = Field(default="")
-    # 3s per store = 20 requests/min: the bulk refresh is bounded by this slot,
-    # so it is the main speed knob. Lowering it further risks a 403/429 that
-    # parks the whole store for six hours (see ``_mark_blocked``).
-    competitor_request_interval_seconds: float = Field(default=3.0, ge=1, le=300)
+    # 2s base interval per store (Digikala runs at 2/3 ≈ 1.33s, Technolife at
+    # 2s, Sofa/DigiFresh at 4/3 ≈ 2.67s): the bulk refresh is bounded by this
+    # slot, so it is the main speed knob. Lowering it further risks a 403/429
+    # that parks the whole store for six hours (see ``_mark_blocked``).
+    competitor_request_interval_seconds: float = Field(default=2.0, ge=0.5, le=300)
     competitor_price_ttl_hours: int = Field(default=24, ge=1, le=720)
-    # Manual runs refresh the oldest links first and stop when this budget is
-    # spent, marking the run partial; the next press continues.
-    competitor_manual_budget_seconds: int = Field(default=15 * 60, ge=60, le=3600)
+    # Optional manual-run time budget in seconds; 0 disables the cutoff so a
+    # 400–500+ link manual refresh finishes every active link in one pass.
+    # When positive, oldest links run first and remaining links mark partial.
+    competitor_manual_budget_seconds: int = Field(default=0, ge=0, le=86400)
     # Local archive directory. Empty means the environment default: the gitignored
     # repo data directory in Development, /var/backups/charsooq in Production
     # (a named Docker volume, created with the API image's UID).

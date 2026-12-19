@@ -99,6 +99,10 @@ function SyncCard({
       pollImmediately: true,
       onSynced,
       onUnauthorized: leaveToLogin,
+      progressOf:
+        source === "competitor"
+          ? (data) => (data as CompetitorSyncStatus).running_done ?? 0
+          : undefined,
       onFinished: (data, failed) => {
         if (source === "parsina") {
           if (failed) {
