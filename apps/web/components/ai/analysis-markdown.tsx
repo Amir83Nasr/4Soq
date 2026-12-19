@@ -2,228 +2,74 @@ import type { ReactNode } from "react"
 
 import { cn } from "@workspace/ui/lib/utils"
 
-type HeadingLevel = 1 | 2 | 3 | 4
+import {
+  parseInlineMarkdown,
+  parseMarkdown,
+  type HeadingLevel,
+  type InlineToken,
+  type TableAlignment,
+} from "@/lib/analysis-markdown"
 
-type MarkdownBlock =
-  | { type: "heading"; level: HeadingLevel; text: string }
-  | { type: "paragraph"; text: string }
-  | { type: "quote"; text: string }
-  | { type: "code"; lines: string[] }
-  | { type: "ul"; items: string[] }
-  | { type: "ol"; items: string[] }
-  | { type: "table"; header: string[]; rows: string[][] }
-  | { type: "hr" }
-
-const HEADING_PATTERN = /^\s{0,3}(#{1,6})\s+(.*)$/
-const HR_PATTERN = /^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/
-const QUOTE_PATTERN = /^\s*>\s?(.*)$/
-const UL_PATTERN = /^\s*[-*+]\s+(.*)$/
-const OL_PATTERN = /^\s*\d+[.)]\s+(.*)$/
-const FENCE_PATTERN = /^\s*```/
-const TABLE_SEPARATOR_PATTERN =
-  /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
-
-function isTableRow(line: string): boolean {
-  return line.includes("|")
+function renderTokens(tokens: InlineToken[], keyPrefix: string): ReactNode[] {
+  return tokens.map((token, index) => {
+    const key = `${keyPrefix}-${index}`
+    switch (token.type) {
+      case "text":
+        return token.value
+      case "br":
+        return <br key={key} />
+      case "link":
+        return (
+          <a
+            key={key}
+            href={token.url}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="text-primary underline underline-offset-4"
+          >
+            {token.text}
+          </a>
+        )
+      case "boldItalic":
+        return (
+          <strong key={key} className="font-semibold text-foreground italic">
+            {renderTokens(token.children, `${key}-bi`)}
+          </strong>
+        )
+      case "bold":
+        return (
+          <strong key={key} className="font-semibold text-foreground">
+            {renderTokens(token.children, `${key}-b`)}
+          </strong>
+        )
+      case "italic":
+        return (
+          <em key={key} className="italic">
+            {renderTokens(token.children, `${key}-i`)}
+          </em>
+        )
+      case "strike":
+        return (
+          <del key={key} className="line-through opacity-75">
+            {renderTokens(token.children, `${key}-s`)}
+          </del>
+        )
+      case "code":
+        return (
+          <code
+            key={key}
+            dir="ltr"
+            className="rounded-md bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground"
+          >
+            {token.value}
+          </code>
+        )
+    }
+  })
 }
-
-function splitTableRow(line: string): string[] {
-  return line
-    .trim()
-    .replace(/^\|/, "")
-    .replace(/\|$/, "")
-    .split("|")
-    .map((cell) => cell.trim())
-}
-
-function startsBlock(line: string): boolean {
-  return (
-    HEADING_PATTERN.test(line) ||
-    HR_PATTERN.test(line) ||
-    QUOTE_PATTERN.test(line) ||
-    UL_PATTERN.test(line) ||
-    OL_PATTERN.test(line) ||
-    FENCE_PATTERN.test(line)
-  )
-}
-
-function parseMarkdown(source: string): MarkdownBlock[] {
-  const lines = source.replace(/\r\n?/g, "\n").split("\n")
-  const blocks: MarkdownBlock[] = []
-  let index = 0
-
-  while (index < lines.length) {
-    const line = lines[index] ?? ""
-    if (line.trim() === "") {
-      index += 1
-      continue
-    }
-
-    if (FENCE_PATTERN.test(line)) {
-      index += 1
-      const codeLines: string[] = []
-      while (index < lines.length && !FENCE_PATTERN.test(lines[index] ?? "")) {
-        codeLines.push(lines[index] ?? "")
-        index += 1
-      }
-      if (index < lines.length) index += 1
-      blocks.push({ type: "code", lines: codeLines })
-      continue
-    }
-
-    const heading = HEADING_PATTERN.exec(line)
-    if (heading) {
-      const level = Math.min(
-        4,
-        Math.max(1, heading[1]?.length ?? 1)
-      ) as HeadingLevel
-      blocks.push({
-        type: "heading",
-        level,
-        text: (heading[2] ?? "").replace(/\s+#+\s*$/, "").trim(),
-      })
-      index += 1
-      continue
-    }
-
-    if (HR_PATTERN.test(line)) {
-      blocks.push({ type: "hr" })
-      index += 1
-      continue
-    }
-
-    if (QUOTE_PATTERN.test(line)) {
-      const quoteLines: string[] = []
-      while (index < lines.length) {
-        const match = QUOTE_PATTERN.exec(lines[index] ?? "")
-        if (!match) break
-        quoteLines.push(match[1] ?? "")
-        index += 1
-      }
-      blocks.push({ type: "quote", text: quoteLines.join(" ") })
-      continue
-    }
-
-    if (UL_PATTERN.test(line)) {
-      const items: string[] = []
-      while (index < lines.length && UL_PATTERN.test(lines[index] ?? "")) {
-        items.push(UL_PATTERN.exec(lines[index] ?? "")?.[1] ?? "")
-        index += 1
-      }
-      blocks.push({ type: "ul", items })
-      continue
-    }
-
-    if (OL_PATTERN.test(line)) {
-      const items: string[] = []
-      while (index < lines.length && OL_PATTERN.test(lines[index] ?? "")) {
-        items.push(OL_PATTERN.exec(lines[index] ?? "")?.[1] ?? "")
-        index += 1
-      }
-      blocks.push({ type: "ol", items })
-      continue
-    }
-
-    if (
-      isTableRow(line) &&
-      index + 1 < lines.length &&
-      TABLE_SEPARATOR_PATTERN.test(lines[index + 1] ?? "") &&
-      (lines[index + 1] ?? "").includes("-")
-    ) {
-      const header = splitTableRow(line)
-      index += 2
-      const rows: string[][] = []
-      while (index < lines.length) {
-        const rowLine = lines[index] ?? ""
-        if (rowLine.trim() === "" || !isTableRow(rowLine)) break
-        rows.push(splitTableRow(rowLine))
-        index += 1
-      }
-      blocks.push({ type: "table", header, rows })
-      continue
-    }
-
-    const paragraphLines: string[] = []
-    while (index < lines.length) {
-      const paragraphLine = lines[index] ?? ""
-      if (paragraphLine.trim() === "" || startsBlock(paragraphLine)) break
-      if (
-        isTableRow(paragraphLine) &&
-        index + 1 < lines.length &&
-        TABLE_SEPARATOR_PATTERN.test(lines[index + 1] ?? "") &&
-        (lines[index + 1] ?? "").includes("-")
-      ) {
-        break
-      }
-      paragraphLines.push(paragraphLine.trim())
-      index += 1
-    }
-    blocks.push({ type: "paragraph", text: paragraphLines.join(" ") })
-  }
-
-  return blocks
-}
-
-const INLINE_PATTERN_SOURCE =
-  /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*\*([^*]+)\*\*|__([^_]+)__|\*([^*\n]+)\*|_([^_\n]+)_|`([^`]+)`/
 
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
-  const nodes: ReactNode[] = []
-  let lastIndex = 0
-  let match: RegExpExecArray | null
-  let token = 0
-  // A per-call regex keeps recursive inline rendering (bold/italic containing
-  // links or code) from clobbering the outer match state.
-  const pattern = new RegExp(INLINE_PATTERN_SOURCE.source, "g")
-
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index))
-    }
-    const key = `${keyPrefix}-${token}`
-    token += 1
-    if (match[1] && match[2]) {
-      nodes.push(
-        <a
-          key={key}
-          href={match[2]}
-          target="_blank"
-          rel="noreferrer noopener"
-          className="text-primary underline underline-offset-4"
-        >
-          {match[1]}
-        </a>
-      )
-    } else if (match[3] ?? match[4]) {
-      nodes.push(
-        <strong key={key} className="font-semibold text-foreground">
-          {renderInline(match[3] ?? match[4] ?? "", `${key}-b`)}
-        </strong>
-      )
-    } else if (match[5] ?? match[6]) {
-      nodes.push(
-        <em key={key} className="italic">
-          {renderInline(match[5] ?? match[6] ?? "", `${key}-i`)}
-        </em>
-      )
-    } else if (match[7]) {
-      nodes.push(
-        <code
-          key={key}
-          dir="ltr"
-          className="rounded-md bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground"
-        >
-          {match[7]}
-        </code>
-      )
-    }
-    lastIndex = match.index + match[0].length
-  }
-
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex))
-  }
-  return nodes
+  return renderTokens(parseInlineMarkdown(text), keyPrefix)
 }
 
 const HEADING_CLASSES: Record<HeadingLevel, string> = {
@@ -231,6 +77,12 @@ const HEADING_CLASSES: Record<HeadingLevel, string> = {
   2: "text-[15px] font-bold leading-7",
   3: "text-sm font-semibold leading-6",
   4: "text-[13px] font-semibold leading-6",
+}
+
+const ALIGN_CLASSES: Record<TableAlignment, string> = {
+  start: "text-start",
+  center: "text-center",
+  end: "text-end",
 }
 
 function StreamingCursor() {
@@ -320,8 +172,16 @@ export function AnalysisMarkdown({
                 className="flex list-disc flex-col gap-1 ps-5 marker:text-muted-foreground"
               >
                 {block.items.map((item, itemIndex) => (
-                  <li key={itemIndex} className="leading-7">
-                    {renderInline(item, `ul-${blockIndex}-${itemIndex}`)}
+                  <li
+                    key={itemIndex}
+                    className="leading-7"
+                    style={
+                      item.level > 0
+                        ? { marginInlineStart: `${item.level * 16}px` }
+                        : undefined
+                    }
+                  >
+                    {renderInline(item.text, `ul-${blockIndex}-${itemIndex}`)}
                     {isLast && itemIndex === block.items.length - 1
                       ? cursor
                       : null}
@@ -336,8 +196,16 @@ export function AnalysisMarkdown({
                 className="flex list-decimal flex-col gap-1 ps-5 marker:text-muted-foreground"
               >
                 {block.items.map((item, itemIndex) => (
-                  <li key={itemIndex} className="leading-7">
-                    {renderInline(item, `ol-${blockIndex}-${itemIndex}`)}
+                  <li
+                    key={itemIndex}
+                    className="leading-7"
+                    style={
+                      item.level > 0
+                        ? { marginInlineStart: `${item.level * 16}px` }
+                        : undefined
+                    }
+                  >
+                    {renderInline(item.text, `ol-${blockIndex}-${itemIndex}`)}
                     {isLast && itemIndex === block.items.length - 1
                       ? cursor
                       : null}
@@ -357,7 +225,12 @@ export function AnalysisMarkdown({
                       {block.header.map((cell, cellIndex) => (
                         <th
                           key={cellIndex}
-                          className="border-b border-border/70 px-2.5 py-1.5 text-start font-semibold"
+                          className={cn(
+                            "border-b border-border/70 px-2.5 py-1.5 font-semibold",
+                            ALIGN_CLASSES[
+                              block.alignments[cellIndex] ?? "start"
+                            ]
+                          )}
                         >
                           {renderInline(cell, `th-${blockIndex}-${cellIndex}`)}
                         </th>
@@ -365,21 +238,30 @@ export function AnalysisMarkdown({
                     </tr>
                   </thead>
                   <tbody>
-                    {block.rows.map((row, rowIndex) => (
-                      <tr key={rowIndex}>
-                        {row.map((cell, cellIndex) => (
-                          <td
-                            key={cellIndex}
-                            className="border-b border-border/50 px-2.5 py-1.5 align-top last:border-b-0"
-                          >
-                            {renderInline(
-                              cell,
-                              `td-${blockIndex}-${rowIndex}-${cellIndex}`
-                            )}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
+                    {block.rows.map((row, rowIndex) => {
+                      const isLastRow = rowIndex === block.rows.length - 1
+                      return (
+                        <tr key={rowIndex}>
+                          {row.map((cell, cellIndex) => (
+                            <td
+                              key={cellIndex}
+                              className={cn(
+                                "px-2.5 py-1.5 align-top",
+                                !isLastRow && "border-b border-border/50",
+                                ALIGN_CLASSES[
+                                  block.alignments[cellIndex] ?? "start"
+                                ]
+                              )}
+                            >
+                              {renderInline(
+                                cell,
+                                `td-${blockIndex}-${rowIndex}-${cellIndex}`
+                              )}
+                            </td>
+                          ))}
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>

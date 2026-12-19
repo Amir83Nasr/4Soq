@@ -15,10 +15,10 @@ pre-commit:
       run: pnpm exec oxlint --deny-warnings {staged_files}
     ruff-check:
       glob: "apps/api/**/*.py"
-      run: RUFF_CACHE_DIR=apps/api/.ruff_cache uv run --no-sync --project apps/api ruff check {staged_files}
+      run: RUFF_CACHE_DIR=apps/api/.ruff_cache env -u VIRTUAL_ENV uv run --no-sync --project apps/api ruff check {staged_files}
     ruff-format:
       glob: "apps/api/**/*.py"
-      run: RUFF_CACHE_DIR=apps/api/.ruff_cache uv run --no-sync --project apps/api ruff format {staged_files}
+      run: RUFF_CACHE_DIR=apps/api/.ruff_cache env -u VIRTUAL_ENV uv run --no-sync --project apps/api ruff format {staged_files}
       stage_fixed: true
 
 pre-push:
@@ -26,10 +26,10 @@ pre-push:
     frontend:
       run: pnpm lint && pnpm format:check && pnpm typecheck && pnpm test
     backend:
-      run: RUFF_CACHE_DIR=apps/api/.ruff_cache uv run --no-sync --project apps/api ruff check . && RUFF_CACHE_DIR=apps/api/.ruff_cache uv run --no-sync --project apps/api ruff format --check . && uv run --no-sync --project apps/api pyright && cd apps/api && uv run --no-sync pytest -q
+      run: RUFF_CACHE_DIR=apps/api/.ruff_cache env -u VIRTUAL_ENV uv run --no-sync --project apps/api ruff check . && RUFF_CACHE_DIR=apps/api/.ruff_cache env -u VIRTUAL_ENV uv run --no-sync --project apps/api ruff format --check . && env -u VIRTUAL_ENV uv run --no-sync --project apps/api pyright && cd apps/api && env -u VIRTUAL_ENV uv run --no-sync pytest -q
     # No database needed: single-head check + offline SQL render of every migration.
     migrations:
-      run: cd apps/api && uv run --no-sync alembic heads && uv run alembic upgrade head --sql > /dev/null
+      run: cd apps/api && env -u VIRTUAL_ENV uv run --no-sync alembic heads && env -u VIRTUAL_ENV uv run alembic upgrade head --sql > /dev/null
     # Read-only: fails if apps/api/openapi.json is stale, without touching the tree.
     openapi:
-      run: uv run --no-sync --project apps/api python apps/api/scripts/check_openapi_fresh.py
+      run: env -u VIRTUAL_ENV uv run --no-sync --project apps/api python apps/api/scripts/check_openapi_fresh.py

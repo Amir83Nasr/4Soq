@@ -58,6 +58,9 @@ import {
 import { startAITask, stopAITask, useAITask } from "@/lib/ai-analysis-store"
 import { CopyButton } from "@/components/copy-button"
 import { AnalysisMarkdown } from "@/components/ai/analysis-markdown"
+import { DownloadDocxButton } from "@/components/ai/download-docx-button"
+import { DownloadPdfButton } from "@/components/ai/download-pdf-button"
+import { buildAnalysisExportBaseName } from "@/lib/analysis-docx"
 
 const GENERATE_ERROR = "تحلیل انجام نشد. دوباره تلاش کنید."
 const HISTORY_LOAD_ERROR = "خواندن تاریخچه انجام نشد. دوباره تلاش کنید."
@@ -736,6 +739,28 @@ export function StreamedAnalysisDialog({
                         disabled={report === ""}
                         className="h-11 gap-1.5 sm:h-8"
                       />
+                      <DownloadDocxButton
+                        title={title}
+                        content={report}
+                        generatedAt={generatedAt}
+                        fileName={buildAnalysisExportBaseName(
+                          scope,
+                          generatedAt
+                        )}
+                        disabled={report === ""}
+                        className="h-11 gap-1.5 sm:h-8"
+                      />
+                      <DownloadPdfButton
+                        title={title}
+                        content={report}
+                        generatedAt={generatedAt}
+                        fileName={buildAnalysisExportBaseName(
+                          scope,
+                          generatedAt
+                        )}
+                        disabled={report === ""}
+                        className="h-11 gap-1.5 sm:h-8"
+                      />
                       <Button
                         type="button"
                         variant={report === "" ? "default" : "outline"}
@@ -821,6 +846,30 @@ export function StreamedAnalysisDialog({
                         label="کپی متن"
                         successMessage="متن تحلیل کپی شد."
                         errorMessage="کپی تحلیل انجام نشد."
+                        className="h-11 gap-1.5 sm:h-8"
+                      />
+                      <DownloadDocxButton
+                        title={title}
+                        subtitle={selectedEntry.name}
+                        content={selectedEntry.content}
+                        generatedAt={new Date(selectedEntry.generated_at)}
+                        fileName={buildAnalysisExportBaseName(
+                          scope,
+                          new Date(selectedEntry.generated_at),
+                          selectedEntry.id
+                        )}
+                        className="h-11 gap-1.5 sm:h-8"
+                      />
+                      <DownloadPdfButton
+                        title={title}
+                        subtitle={selectedEntry.name}
+                        content={selectedEntry.content}
+                        generatedAt={new Date(selectedEntry.generated_at)}
+                        fileName={buildAnalysisExportBaseName(
+                          scope,
+                          new Date(selectedEntry.generated_at),
+                          selectedEntry.id
+                        )}
                         className="h-11 gap-1.5 sm:h-8"
                       />
                       <Button

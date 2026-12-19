@@ -65,7 +65,9 @@ YES ?= 0 ## Set YES=1 to skip the confirmation prompt for db-sync-dev-to-staging
 FULL ?= 0 ## Set FULL=1 to also soft-deactivate staging products absent from dev (mirror)
 
 # Shared command prefixes: shorter recipes, identical semantics.
-UV_RUN := uv run --no-sync --project apps/api
+# Drop any inherited VIRTUAL_ENV (e.g. from another project) so uv always uses the workspace .venv.
+UV := env -u VIRTUAL_ENV uv
+UV_RUN := $(UV) run --no-sync --project apps/api
 PY_SCRIPT := $(UV_RUN) python apps/api/scripts/
 STAGING_ENV_FILE := $(CURDIR)/apps/api/.env.staging
 UV_STAGING_PY := $(UV_RUN) --env-file $(STAGING_ENV_FILE) python apps/api/scripts/
@@ -79,7 +81,7 @@ COMPOSE_PROD_BUILD := docker compose -f $(COMPOSE_PROD_FILE) -f $(COMPOSE_PROD_B
 # ─── INSTALL / SETUP ──────────────────────────────────────
 install: ## @user Install frontend and backend dependencies and git hooks
 	pnpm install --frozen-lockfile
-	uv sync --locked --project apps/api
+	$(UV) sync --locked --project apps/api
 	pnpm exec lefthook install
 
 # Caches are always regenerable and gitignored: removing them never loses source.
@@ -163,8 +165,8 @@ sync-dev-to-staging sync-staging dev-to-staging: db-sync-dev-to-staging ## Alias
 
 # ─── DATABASE: VALIDATE (NO DB NEEDED) ───────────────────
 db-validate: ## Validate migrations offline: single head + SQL renders cleanly
-	cd apps/api && uv run --no-sync alembic heads
-	cd apps/api && uv run --no-sync alembic upgrade head --sql > /dev/null
+	cd apps/api && $(UV) run --no-sync alembic heads
+	cd apps/api && $(UV) run --no-sync alembic upgrade head --sql > /dev/null
 	@echo "migrations validate: single head, offline SQL OK"
 
 # ─── DOCTOR ───────────────────────────────────────────────
@@ -311,7 +313,7 @@ doctor: ## @user Check the local stack or the Production host (DOCTOR_ENV=develo
 	else \
 		report python fix "$${py_plain:-not found} — install Python 3.12 (pyproject requires-python)"; \
 	fi; \
-	uv_v=$$(uv --version 2>/dev/null | awk '{print $$2}'); \
+	uv_v=$$($(UV) --version 2>/dev/null | awk '{print $$2}'); \
 	if [ -n "$$uv_v" ]; then \
 		report uv ok "$$uv_v — runs backend scripts and migrations"; \
 	else \
@@ -342,7 +344,7 @@ doctor: ## @user Check the local stack or the Production host (DOCTOR_ENV=develo
 		report postgres fix "$${pg_health:-not running} — run make db-up (port $(strip $(DB_PORT)))"; \
 	fi; \
 	printf '\n%sMIGRATIONS%s\n' "$$g" "$$r"; \
-	if heads=$$(cd apps/api && uv run --no-sync alembic heads 2>&1); then \
+	if heads=$$(cd apps/api && $(UV) run --no-sync alembic heads 2>&1); then \
 		report alembic ok "$$heads — apply pending migrations with make db-migrate"; \
 	else \
 		report alembic fix 'cannot read heads — run make install, then make db-migrate'; \
@@ -681,7 +683,7 @@ typecheck: ## Run frontend typecheck and backend pyright
 test: ## @user Run frontend and backend tests
 	pnpm test
 	# Run from apps/api so pytest reads its pyproject (testpaths, coverage gate).
-	cd apps/api && uv run --no-sync pytest -q
+	cd apps/api && $(UV) run --no-sync pytest -q
 
 test-e2e: build ## Run Playwright e2e against the production build
 	pnpm --filter web test:e2e

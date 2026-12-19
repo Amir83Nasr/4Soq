@@ -50,7 +50,7 @@ export function DashboardPdfExport({
       })
       await printPdfDocument(html)
     } catch {
-      toast.error("تهیه خروجی PDF ناموفق بود. دوباره تلاش کنید.")
+      toast.error("تهیه گزارش پی‌دی‌اف ناموفق بود. دوباره تلاش کنید.")
     } finally {
       setExporting(false)
     }
@@ -69,7 +69,7 @@ export function DashboardPdfExport({
       ) : (
         <FileDown className="size-4" aria-hidden="true" />
       )}
-      خروجی PDF
+      دریافت گزارش پی‌دی‌اف
     </Button>
   )
 }
