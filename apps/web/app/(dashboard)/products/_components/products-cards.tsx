@@ -133,10 +133,17 @@ function ProductMobileCard({
                 competitor?.price !== undefined &&
                 amount !== null &&
                 amount !== undefined ? (
-                <Price
-                  value={amount}
-                  className="text-sm font-semibold text-muted-foreground"
-                />
+                <>
+                  <Price
+                    value={amount}
+                    className="text-sm font-semibold text-muted-foreground"
+                  />
+                  {competitor.is_fresh === false ? (
+                    <span className="text-[11px] text-muted-foreground">
+                      قدیمی
+                    </span>
+                  ) : null}
+                </>
               ) : (
                 <span className="text-muted-foreground">—</span>
               )}

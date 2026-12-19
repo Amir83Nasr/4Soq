@@ -92,8 +92,9 @@ class CompetitorListingOut(BaseModel):
     effective_price: float | None = Field(
         default=None,
         description=(
-            "Fresh manual override, otherwise a fresh fetched price; null for "
-            "inactive links or stale data."
+            "Fresh fetched price, otherwise a fresh manual override, otherwise "
+            "the last known price marked stale; null for inactive links or when "
+            "no price was ever recorded."
         ),
     )
     effective_currency: Currency | None = None
@@ -136,7 +137,10 @@ class CompetitorPriceOut(BaseModel):
     store: CompetitorStore
     url: str
     status: CompetitorStatus
-    price: float | None = Field(default=None, description="Effective price (manual wins).")
+    price: float | None = Field(
+        default=None,
+        description="Effective price; stale last known prices stay visible with `is_fresh` false.",
+    )
     currency: Currency | None = None
     in_stock: bool | None = None
     is_fresh: bool = Field(description="Price is within the configured TTL.")

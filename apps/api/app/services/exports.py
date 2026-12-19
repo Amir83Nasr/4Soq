@@ -130,10 +130,16 @@ def _round_half_up(value: float) -> int:
 
 
 def _cheapest_priced(available: list[CompetitorPriceOut]) -> CompetitorPriceOut | None:
-    """Lowest-priced link in toman — the table's `best` rule, reused by the Excel export."""
+    """Lowest-priced link in toman — the table's `best` rule, reused by the Excel export.
+
+    Fresh prices win over stale ones: a stale listing stays visible but must
+    not replace a current rival price when both exist.
+    """
+    fresh = [price for price in available if price.is_fresh]
+    pool = fresh or available
     winner: CompetitorPriceOut | None = None
     winner_amount: Decimal | None = None
-    for price in available:
+    for price in pool:
         if price.price is None:
             continue
         amount = _to_toman(price.price, price.currency)

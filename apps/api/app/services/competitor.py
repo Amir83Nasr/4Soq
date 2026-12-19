@@ -150,6 +150,51 @@ def _normalise_size_label(value: str | None) -> str | None:
     return label or None
 
 
+def _effective_price(
+    row: CompetitorListing, *, now: datetime, ttl: timedelta
+) -> tuple[Decimal | None, str | None, bool | None, bool, bool]:
+    """Resolve the effective price, currency, stock, freshness, and source.
+
+    A fresh fetched price wins over a fresh manual fallback (ADR 045). When
+    nothing is fresh, the last known price stays visible with ``fresh=False`` so
+    a late refresh marks it stale instead of blanking the UI; the more recent
+    source wins.
+    """
+    fetched_at = _aware(row.last_success_at) if row.last_success_at is not None else None
+    manual_at = _aware(row.manual_updated_at) if row.manual_updated_at is not None else None
+    fetched_price = row.fetched_price if fetched_at is not None else None
+    manual_price = row.manual_price if manual_at is not None else None
+    fetched_fresh = fetched_at is not None and now - fetched_at <= ttl
+    manual_fresh = manual_at is not None and now - manual_at <= ttl
+
+    price: Decimal | None = None
+    currency: str | None = None
+    fresh = False
+    manual = False
+    if fetched_fresh and fetched_price is not None:
+        price, currency, fresh, manual = fetched_price, row.fetched_currency, True, False
+    elif manual_fresh and manual_price is not None:
+        price, currency, fresh, manual = manual_price, row.manual_currency, True, True
+    else:
+        manual_newer = manual_at is not None and (fetched_at is None or manual_at > fetched_at)
+        if manual_price is not None and (fetched_price is None or manual_newer):
+            price, currency, manual = manual_price, row.manual_currency, True
+        elif fetched_price is not None:
+            price, currency, manual = fetched_price, row.fetched_currency, False
+
+    if fetched_fresh:
+        in_stock = row.fetched_in_stock
+    elif manual_fresh and row.manual_in_stock is not None:
+        in_stock = row.manual_in_stock
+    elif manual:
+        in_stock = row.manual_in_stock
+    elif fetched_at is not None:
+        in_stock = row.fetched_in_stock
+    else:
+        in_stock = None
+    return price, currency, in_stock, fresh, manual
+
+
 class CompetitorService:
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -166,26 +211,7 @@ class CompetitorService:
         now = datetime.now(UTC)
         ttl = timedelta(hours=get_settings().competitor_price_ttl_hours)
         change = change or self._changes({row.id}).get(row.id)
-        # A fresh fetched price always wins; a manual value is the fallback for
-        # when the store could not be fetched (or its price went stale).
-        manual_fresh = (
-            row.manual_updated_at is not None and now - _aware(row.manual_updated_at) <= ttl
-        )
-        fetched_fresh = row.last_success_at is not None and now - _aware(row.last_success_at) <= ttl
-        if fetched_fresh and row.fetched_price is not None:
-            price, currency = row.fetched_price, row.fetched_currency
-            fresh = True
-        elif manual_fresh and row.manual_price is not None:
-            price, currency = row.manual_price, row.manual_currency
-            fresh = True
-        else:
-            price, currency, fresh = None, None, False
-        if fetched_fresh:
-            in_stock = row.fetched_in_stock
-        elif manual_fresh and row.manual_in_stock is not None:
-            in_stock = row.manual_in_stock
-        else:
-            in_stock = None
+        price, currency, in_stock, fresh, _manual = _effective_price(row, now=now, ttl=ttl)
         return CompetitorListingOut(
             id=row.id,
             product_id=row.product_id,
@@ -246,9 +272,7 @@ class CompetitorService:
         for row in rows:
             change = changes.get(row.id)
             detail = self._out(row, change)
-            fetched_fresh = (
-                row.last_success_at is not None and now - _aware(row.last_success_at) <= ttl
-            )
+            _, _, _, _, manual = _effective_price(row, now=now, ttl=ttl)
             output.setdefault(row.product_id, []).append(
                 CompetitorPriceOut(
                     id=row.id,
@@ -259,13 +283,7 @@ class CompetitorService:
                     currency=detail.effective_currency,
                     in_stock=detail.effective_in_stock,
                     is_fresh=detail.price_is_fresh,
-                    is_manual=(
-                        detail.price_is_fresh
-                        and not (fetched_fresh and row.fetched_price is not None)
-                        and row.manual_price is not None
-                        and row.manual_updated_at is not None
-                        and detail.effective_price == float(row.manual_price)
-                    ),
+                    is_manual=manual,
                     last_checked_at=row.last_checked_at,
                     price_change_percent=detail.price_change_percent,
                     previous_price=detail.previous_price,

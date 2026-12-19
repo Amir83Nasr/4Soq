@@ -117,6 +117,42 @@ def test_fresh_fetched_price_wins_over_manual_fallback(
     assert listed[0]["effective_price"] == 25000000
 
 
+def test_stale_fetched_price_stays_visible_marked_stale(
+    client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
+) -> None:
+    """Past the TTL the last price stays on screen instead of disappearing."""
+    product_id = _product_id(client)
+    created = client.post(
+        f"/api/v1/products/{product_id}/competitors",
+        json={"store": "digikala", "url": "https://www.digikala.com/product/dkp-123456/"},
+    )
+    assert created.status_code == 201, created.text
+    listing_id = created.json()["id"]
+
+    monkeypatch.setattr(
+        "app.services.competitor_check.fetch_competitor_price",
+        lambda _store, _url, **_kwargs: FetchedPrice(
+            Decimal("20000000"), "IRT", True, datetime.now(UTC)
+        ),
+    )
+    checked = client.post(f"/api/v1/competitors/{listing_id}/check")
+    assert checked.status_code == 200, checked.text
+
+    row = db_session.get(CompetitorListing, listing_id)
+    assert row is not None
+    row.last_success_at = datetime.now(UTC) - timedelta(hours=25)
+    db_session.commit()
+
+    listed = client.get(f"/api/v1/products/{product_id}/competitors").json()
+    assert listed[0]["effective_price"] == 20000000
+    assert listed[0]["price_is_fresh"] is False
+
+    page = client.get("/api/v1/products", params={"q": "یخچال آزمایشی"}).json()
+    price = page["items"][0]["competitor_prices"][0]
+    assert price["price"] == 20000000
+    assert price["is_fresh"] is False
+
+
 def test_product_delete_is_blocked_while_a_competitor_link_exists(client: TestClient) -> None:
     product_id = _product_id(client)
     created = client.post(
@@ -1183,6 +1219,30 @@ def test_global_sync_skips_links_with_fresh_price(
     result = CompetitorSyncService(db_session).run(force=True)
     assert (result.checked, result.updated, result.failed, result.skipped) == (2, 2, 0, 0)
     assert sorted(fetched) == [("digikala", False), ("technolife", False)]
+
+
+def test_scheduled_sync_refreshes_links_older_than_the_interval(
+    client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
+) -> None:
+    """A short configured interval refreshes before the TTL makes prices stale."""
+    _seed_two_products_with_links(client)
+    old = datetime.now(UTC) - timedelta(hours=2)
+    for row in db_session.query(CompetitorListing).all():
+        row.last_success_at = old
+        row.status = "success"
+    db_session.commit()
+
+    fetched: list[str] = []
+
+    def tracking_fetch(store: str, _url: str, **_kwargs: object) -> FetchedPrice:
+        fetched.append(store)
+        return FetchedPrice(Decimal("27000000"), "IRR", True, datetime.now(UTC))
+
+    monkeypatch.setattr("app.services.competitor_check.fetch_competitor_price", tracking_fetch)
+    # Within the 24h TTL but older than the 60-minute sync interval.
+    result = CompetitorSyncService(db_session).run(max_age=timedelta(minutes=60))
+    assert (result.checked, result.updated, result.failed, result.skipped) == (2, 2, 0, 0)
+    assert sorted(fetched) == ["digikala", "technolife"]
 
 
 def test_sync_status_reports_live_progress(client: TestClient, db_session: Session) -> None:

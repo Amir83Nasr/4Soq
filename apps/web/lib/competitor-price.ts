@@ -76,7 +76,11 @@ export function competitorForRow(
 
   const priced = candidates.filter((price) => amountOf(price) !== null)
   if (priced.length === 0) return candidates[0] ?? null
-  return priced.reduce((cheapest, price) =>
+  // Prefer current prices: a stale listing stays visible but must not shadow a
+  // fresh rival price when both exist.
+  const fresh = priced.filter((price) => price.is_fresh)
+  const pool = fresh.length > 0 ? fresh : priced
+  return pool.reduce((cheapest, price) =>
     (amountOf(price) ?? 0) < (amountOf(cheapest) ?? 0) ? price : cheapest
   )
 }

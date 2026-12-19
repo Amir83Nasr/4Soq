@@ -510,7 +510,14 @@ export const ProductsTable = memo(function ProductsTable(props: TableProps) {
                         amount === undefined ? (
                           <span className="text-muted-foreground">—</span>
                         ) : (
-                          <Price value={amount} />
+                          <>
+                            <Price value={amount} />
+                            {competitor.is_fresh === false ? (
+                              <span className="block text-[11px] text-muted-foreground">
+                                قدیمی
+                              </span>
+                            ) : null}
+                          </>
                         )}
                       </>
                     )}

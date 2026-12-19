@@ -136,18 +136,22 @@ class CompetitorSyncService:
         self._acquired_at = now
         return now
 
-    def run(self, *, force: bool = False) -> CompetitorSyncResult:
+    def run(self, *, force: bool = False, max_age: timedelta | None = None) -> CompetitorSyncResult:
         self.acquire()
-        return self.run_acquired(force=force)
+        return self.run_acquired(force=force, max_age=max_age)
 
-    def run_acquired(self, *, force: bool = False) -> CompetitorSyncResult:
+    def run_acquired(
+        self, *, force: bool = False, max_age: timedelta | None = None
+    ) -> CompetitorSyncResult:
         """Check every active link. Caller already holds the lock.
 
-        Scheduled runs skip links with a fresh successful price: a bulk refresh
-        sooner than the configured price TTL would otherwise re-spend one
-        politeness slot per link for no new data. A manual run passes
-        ``force=True`` so the button behaves like the per-product «بررسی لینک»:
-        every active link is fetched again even when its stored price is fresh.
+        Scheduled runs skip links whose successful price is still within the
+        TTL (and, when the sync interval is shorter, within one interval) so a
+        bulk refresh never re-spends politeness slots on freshly fetched data —
+        while a short interval still refreshes links before their price goes
+        stale. A manual run passes ``force=True`` so the button behaves like
+        the per-product «بررسی لینک»: every active link is fetched again even
+        when its stored price is fresh.
         """
         acquired_at = self._acquired_at
         if acquired_at is None:
@@ -155,6 +159,7 @@ class CompetitorSyncService:
         try:
             rows = self._listings.list_all()
             ttl = timedelta(hours=get_settings().competitor_price_ttl_hours)
+            skip_age = ttl if max_age is None else min(ttl, max_age)
             active: list[CompetitorListing] = []
             for row in rows:
                 if not row.is_active:
@@ -163,7 +168,7 @@ class CompetitorSyncService:
                 if not force and last_success is not None:
                     if last_success.tzinfo is None:
                         last_success = last_success.replace(tzinfo=UTC)
-                    if acquired_at - last_success < ttl:
+                    if acquired_at - last_success < skip_age:
                         continue
                 active.append(row)
             # Work through the most outdated links first, so a time-budget stop
@@ -404,7 +409,9 @@ def run_scheduled_competitor_sync(
         if not _due(session, interval_minutes=interval_minutes):
             return None
         try:
-            return CompetitorSyncService(session, session_factory=session_factory).run()
+            return CompetitorSyncService(session, session_factory=session_factory).run(
+                max_age=timedelta(minutes=interval_minutes)
+            )
         except CompetitorSyncBusyError:
             return None
 

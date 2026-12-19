@@ -67,7 +67,7 @@ export function CompetitorSyncPanel({
           toast.error(`آخرین به‌روزرسانی قیمت رقبا ناموفق بود${detail}`)
         } else if (data.last_partial) {
           toast.info(
-            `مهلت این به‌روزرسانی تمام شد${summary}${blockedNote}؛ برای ادامه دوباره بزنید.`
+            `مهلت این به‌روزرسانی تمام شد و لینک‌های باقی‌مانده بررسی نشدند${summary}${blockedNote}؛ برای ادامه دوباره بزنید.`
           )
         } else {
           toast.success(`قیمت رقبا به‌روزرسانی شد${summary}${blockedNote}`)

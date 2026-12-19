@@ -7314,7 +7314,7 @@
               }
             ],
             "title": "Effective Price",
-            "description": "Fresh manual override, otherwise a fresh fetched price; null for inactive links or stale data."
+            "description": "Fresh fetched price, otherwise a fresh manual override, otherwise the last known price marked stale; null for inactive links or when no price was ever recorded."
           },
           "effective_currency": {
             "anyOf": [
@@ -7623,7 +7623,7 @@
               }
             ],
             "title": "Price",
-            "description": "Effective price (manual wins)."
+            "description": "Effective price; stale last known prices stay visible with `is_fresh` false."
           },
           "currency": {
             "anyOf": [

@@ -74,6 +74,9 @@ const UPLOAD_TIMEOUT_MS = 10 * 60_000
 const AI_TEST_TIMEOUT_MS = 120_000
 // Streaming may run past the buffered timeout; the abort signal still stops it.
 const AI_STREAM_TIMEOUT_MS = 180_000
+// Competitor page checks wait for each store's politeness slot and walk
+// redirects, so a synchronous per-product check can outlast the default.
+const COMPETITOR_CHECK_TIMEOUT_MS = 180_000
 // How often the owner's backup screen refreshes while work is in flight.
 export const BACKUP_POLL_MS = 3_000
 
@@ -643,14 +646,17 @@ export const api = {
     return request<undefined>(`/api/v1/competitors/${id}`, { method: "DELETE" })
   },
   checkCompetitorListing(id: number) {
-    return request<CompetitorListing>(`/api/v1/competitors/${id}/check`, {
-      method: "POST",
-    })
+    return request<CompetitorListing>(
+      `/api/v1/competitors/${id}/check`,
+      { method: "POST" },
+      COMPETITOR_CHECK_TIMEOUT_MS
+    )
   },
   checkAllCompetitorListings(productId: number) {
     return request<CompetitorListing[]>(
       `/api/v1/products/${productId}/competitors/check`,
-      { method: "POST" }
+      { method: "POST" },
+      COMPETITOR_CHECK_TIMEOUT_MS
     )
   },
   categories() {
