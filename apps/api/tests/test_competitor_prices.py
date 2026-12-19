@@ -1586,9 +1586,11 @@ def test_redirect_cache_skips_hops_and_invalidates_on_404(monkeypatch: MonkeyPat
     requested: list[str] = []
 
     class RecordingClient(_FakeStreamClient):
-        def stream(self, _method: str, url: str, **_kwargs: Any) -> Any:
+        def stream(
+            self, method: str, url: str, headers: Any = None, **kwargs: Any
+        ) -> _FakeStreamContext:
             requested.append(url)
-            return super().stream(_method, url, **_kwargs)
+            return super().stream(method, url, headers=headers, **kwargs)
 
     _FakeStreamClient.routes = {
         origin: _FakeStreamResponse(301, slug, b""),
