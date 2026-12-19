@@ -286,6 +286,7 @@ export interface AISettings {
   product_system_prompt: string
   dashboard_system_prompt: string
   report_system_prompt: string
+  purchase_report_system_prompt: string
   assistant_system_prompt: string
   api_key_set: boolean
   configured: boolean
@@ -300,6 +301,7 @@ export interface AISettingsUpdate {
   product_system_prompt?: string
   dashboard_system_prompt?: string
   report_system_prompt?: string
+  purchase_report_system_prompt?: string
   assistant_system_prompt?: string
 }
 

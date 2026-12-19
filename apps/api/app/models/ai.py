@@ -26,4 +26,5 @@ class AIConfig(Base):
     product_system_prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
     dashboard_system_prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
     report_system_prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    purchase_report_system_prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
     assistant_system_prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")

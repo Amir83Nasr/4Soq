@@ -76,6 +76,16 @@ def test_migration_helper_falls_back_to_database_url_secret_file(
     assert migration_module._database_url() == FILE_DATABASE_URL  # pyright: ignore[reportPrivateUsage]
 
 
+def test_revision_ids_fit_alembic_version_column() -> None:
+    """Alembic stores ``version_num`` as ``VARCHAR(32)``; longer ids fail at update."""
+    from alembic.script import ScriptDirectory
+
+    scripts = ScriptDirectory.from_config(_alembic_config())
+    revisions = [script.revision for script in scripts.walk_revisions()]
+    too_long = [revision for revision in revisions if len(revision) > 32]
+    assert too_long == []
+
+
 def test_offline_sql_generation_uses_migration_settings_not_full_settings(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

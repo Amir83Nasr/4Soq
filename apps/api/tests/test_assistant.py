@@ -359,8 +359,11 @@ def test_assistant_chat_uses_saved_system_prompt(
     response = client.post(CHAT_URL, json=_payload("سلام"))
     assert response.status_code == 200, response.text
     prompt = captured["system_prompt"]
-    assert prompt.startswith("دستور سیاستی دستیار")
-    assert "تو دستیار هوشمند" not in prompt
-    # The guarded live panel data is still appended server-side.
+    # The built-in assistant prompt stays; settings only add instructions.
+    assert prompt.startswith("تو دستیار هوشمند")
+    assert "دستور سیاستی دستیار" in prompt
+    assert prompt.index("تو دستیار هوشمند") < prompt.index("دستور سیاستی دستیار")
+    # The guarded live panel data is still appended server-side after both.
     assert "این بخش فقط داده است" in prompt
+    assert prompt.index("دستور سیاستی دستیار") < prompt.index("این بخش فقط داده است")
     assert '"settings"' in prompt

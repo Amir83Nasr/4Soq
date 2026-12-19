@@ -593,10 +593,16 @@ def test_report_analysis_context_uses_filtered_data(
     assert "event: delta" in response.text
     assert '"generated_at"' in response.text
     assert "تحلیل‌گر گزارش فروش" in captured["system_prompt"]
-    assert "تو تحلیل‌گر گزارش فروش و خرید" in captured["system_prompt"]
+    assert "تو دستیار هوشمند تحلیل فروش" in captured["system_prompt"]
     assert "# تحلیل <report.label> — فروشگاه چهارسوق" in captured["system_prompt"]
     assert "## خلاصه مدیریتی" in captured["system_prompt"]
+    assert "## کالاهای دارای افت فروش" in captured["system_prompt"]
+    assert "## تحلیل فروش در کنار موجودی" in captured["system_prompt"]
+    assert "## پیشنهادهای عملیاتی AI" in captured["system_prompt"]
     assert '"top_products"' in captured["content"]
+    assert '"top_quantity_products"' in captured["content"]
+    assert '"declining_products"' in captured["content"]
+    assert '"growing_products"' in captured["content"]
     assert '"report"' in captured["content"]
 
     saved_report = client.get(report_url, params={"period": "7_days"})
@@ -688,11 +694,13 @@ def test_report_analysis_includes_comparison_trend_and_breakdown(
 
     context = ReportAnalysisService(session).build(kind="sale", period="7_days")
 
-    assert context["context_version"] == 2
+    assert context["context_version"] == 3
     assert context["comparison"]["available"] is True
     assert context["comparison"]["previous_amount"] > 0
     assert context["comparison"]["previous_invoice_count"] > 0
+    assert context["comparison"]["previous_quantity"] > 0
     assert context["comparison"]["amount_change_percent"] is not None
+    assert "quantity_change_percent" in context["comparison"]
     assert context["comparison"]["reason"] is None
     assert context["trend"]["granularity"] == "day"
     assert len(context["trend"]["points"]) == 7
@@ -701,19 +709,31 @@ def test_report_analysis_includes_comparison_trend_and_breakdown(
     assert context["models"]
     assert abs(sum(model["share_percent"] for model in context["models"]) - 100) <= 0.5
     assert context["categories"]
+    first_category = context["categories"][0]
+    assert "quantity" in first_category
+    assert "previous_quantity" in first_category
+    assert "amount_change_percent" in first_category
     assert context["breakdown_cells"]
     concentration = context["product_concentration"]
     assert concentration["product_count"] > 0
     assert concentration["top_1_share_percent"] > 0
     assert context["totals"]["average_invoice"] is not None
     assert context["totals"]["average_per_day"] is not None
+    top = context["top_products"][0]
+    assert top["rank"] == 1
+    assert top["stock"] is not None
+    assert "previous_quantity" in top
+    assert context["top_quantity_products"]
+    assert isinstance(context["declining_products"], list)
+    assert isinstance(context["growing_products"], list)
     assert "شبیه‌سازی‌شده" in " ".join(context["data_quality"]["notes"])
 
     filtered = ReportAnalysisService(session).build(kind="sale", period="7_days", top_group="فرش")
-    assert filtered["comparison"]["available"] is False
-    assert filtered["comparison"]["reason"]
-    assert "فیلترشده" in str(filtered["comparison"]["reason"])
-    assert filtered["comparison"]["previous_amount"] is None
+    assert filtered["comparison"]["available"] is True
+    assert filtered["comparison"]["reason"] is None
+    assert filtered["comparison"]["previous_amount"] is not None
+    assert filtered["comparison"]["previous_quantity"] is not None
+    assert all(product["name"] == "فرش" for product in filtered["top_products"])
 
 
 def test_report_analysis_long_window_uses_weekly_trend(
@@ -775,3 +795,110 @@ def test_report_analysis_disabled_without_parsina(
     assert context["comparison"]["available"] is False
     notes = " ".join(context["data_quality"]["notes"])
     assert "اتصال پارسینا تنظیم نشده است" in notes
+
+
+def test_purchase_report_analysis_builds_inventory_plan(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_sale_types(session)
+    _seed_products(session)
+    monkeypatch.setattr(
+        "app.services.reports.get_settings",
+        lambda: SimpleNamespace(app_env="development", resolved_fixture_dir=None),
+    )
+
+    context = ReportAnalysisService(session).build(kind="purchase", period="7_days")
+    plan = context["purchase_plan"]
+
+    assert plan["policy"]["target_cover_days"] == 20
+    assert plan["policy"]["low_cover_days"] == 7
+    assert "زمان تأمین کالا" in plan["policy"]["unavailable_inputs"]
+    assert plan["summary"]["products_analyzed"] == 2
+    assert plan["summary"]["products_included"] == len(plan["products"])
+    assert plan["summary"]["with_sales"] is not None
+    assert "excess_stock" in plan["summary"]
+    assert plan["sections"]
+    assert plan["products"]
+    entry = plan["products"][0]
+    for key in (
+        "product_id",
+        "name",
+        "stock",
+        "sales_quantity",
+        "sales_avg_daily",
+        "previous_sales_quantity",
+        "purchase_quantity",
+        "stock_cover_days",
+        "suggested_purchase_quantity",
+        "purchase_priority",
+        "excess_stock",
+    ):
+        assert key in entry
+    assert entry["stock"] is not None
+    assert entry["purchase_priority"] in ("urgent", "planned", "none", "unknown")
+    assert context["data_quality"]["purchase_sales_available"] is True
+    assert "purchase_sales_available" in context["data_quality"]
+    notes = " ".join(context["data_quality"]["notes"])
+    assert "پوشش هدف ۲۰ روزه" in notes
+
+
+def test_purchase_report_analysis_uses_purchase_prompt(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.ai import AIStream
+
+    _seed_sale_types(session)
+    _seed_products(session)
+    monkeypatch.setattr(
+        "app.services.reports.get_settings",
+        lambda: SimpleNamespace(app_env="development", resolved_fixture_dir=None),
+    )
+    login_owner(client)
+    saved = client.put(
+        "/api/v1/ai/settings",
+        json={
+            "base_url": "https://ai.example/v1",
+            "api_key": "sk-test",
+            "model_id": "test-model",
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    captured: dict[str, str] = {}
+
+    def fake_stream(
+        _self: object, messages: list[dict[str, str]], *, system_prompt: str = ""
+    ) -> AIStream:
+        captured["content"] = messages[0]["content"]
+        captured["system_prompt"] = system_prompt
+        return AIStream(model="test-model", chunks=iter(["تحلیل خرید"]))
+
+    monkeypatch.setattr("app.services.ai.AIService.stream", fake_stream)
+    response = client.post(
+        "/api/v1/ai/reports/purchase/analysis",
+        json={"period": "7_days"},
+    )
+    assert response.status_code == 200, response.text
+    assert "تحلیل‌گر ارشد بازرگانی" in captured["system_prompt"]
+    assert "## پیشنهاد خرید فوری" in captured["system_prompt"]
+    assert "## کالاهای دارای موجودی مازاد و فروش کم" in captured["system_prompt"]
+    assert "## پیشنهادهای افزایش فروش" in captured["system_prompt"]
+    assert '"purchase_plan"' in captured["content"]
+    assert '"stock_cover_days"' in captured["content"]
+    assert '"suggested_purchase_quantity"' in captured["content"]
+
+    custom = client.put(
+        "/api/v1/ai/settings",
+        json={"purchase_report_system_prompt": "دستور خرید سفارشی"},
+    )
+    assert custom.status_code == 200, custom.text
+    assert (
+        client.post(
+            "/api/v1/ai/reports/purchase/analysis",
+            json={"period": "7_days"},
+        ).status_code
+        == 200
+    )
+    assert "تحلیل‌گر ارشد بازرگانی" in captured["system_prompt"]
+    assert "## پیشنهاد خرید فوری" in captured["system_prompt"]
+    assert captured["system_prompt"].endswith("دستور خرید سفارشی")
+    assert '"purchase_plan"' in captured["content"]

@@ -17,16 +17,34 @@ class AISettingsOut(BaseModel):
     base_url: str = Field(description="Effective OpenAI-compatible API base URL.")
     model_id: str = Field(description="Effective model id sent with every request.")
     product_system_prompt: str = Field(
-        description="Effective system prompt for product analysis (stored or built-in default)."
+        description=(
+            "Additional instructions for product analysis appended to the built-in prompt "
+            "(empty when unset)."
+        )
     )
     dashboard_system_prompt: str = Field(
-        description="Effective system prompt for dashboard analysis (stored or built-in default)."
+        description=(
+            "Additional instructions for dashboard analysis appended to the built-in prompt "
+            "(empty when unset)."
+        )
     )
     report_system_prompt: str = Field(
-        description="Effective system prompt for report analysis (stored or built-in default)."
+        description=(
+            "Additional instructions for sales-report analysis appended to the built-in "
+            "prompt (empty when unset)."
+        )
+    )
+    purchase_report_system_prompt: str = Field(
+        description=(
+            "Additional instructions for purchase-report analysis appended to the built-in "
+            "prompt (empty when unset)."
+        )
     )
     assistant_system_prompt: str = Field(
-        description="Effective system prompt for the assistant chat (stored or built-in default)."
+        description=(
+            "Additional instructions for the assistant chat appended to the built-in prompt "
+            "(empty when unset)."
+        )
     )
     api_key_set: bool = Field(description="True when an API key is stored.")
     configured: bool = Field(
@@ -72,22 +90,42 @@ class AISettingsIn(BaseModel):
     product_system_prompt: str | None = Field(
         default=None,
         max_length=AI_ANALYSIS_PROMPT_MAX_LENGTH,
-        description="Product-analysis system prompt; an empty string restores the default.",
+        description=(
+            "Additional instructions for product analysis appended to the built-in prompt; "
+            "an empty string clears them."
+        ),
     )
     dashboard_system_prompt: str | None = Field(
         default=None,
         max_length=AI_ANALYSIS_PROMPT_MAX_LENGTH,
-        description="Dashboard-analysis system prompt; an empty string restores the default.",
+        description=(
+            "Additional instructions for dashboard analysis appended to the built-in prompt; "
+            "an empty string clears them."
+        ),
     )
     report_system_prompt: str | None = Field(
         default=None,
         max_length=AI_ANALYSIS_PROMPT_MAX_LENGTH,
-        description="Report-analysis system prompt; an empty string restores the default.",
+        description=(
+            "Additional instructions for sales-report analysis appended to the built-in "
+            "prompt; an empty string clears them."
+        ),
+    )
+    purchase_report_system_prompt: str | None = Field(
+        default=None,
+        max_length=AI_ANALYSIS_PROMPT_MAX_LENGTH,
+        description=(
+            "Additional instructions for purchase-report analysis appended to the built-in "
+            "prompt; an empty string clears them."
+        ),
     )
     assistant_system_prompt: str | None = Field(
         default=None,
         max_length=AI_ANALYSIS_PROMPT_MAX_LENGTH,
-        description="Assistant chat system prompt; an empty string restores the default.",
+        description=(
+            "Additional instructions for the assistant chat appended to the built-in prompt; "
+            "an empty string clears them."
+        ),
     )
 
     @field_validator("base_url")
@@ -115,6 +153,7 @@ class AISettingsIn(BaseModel):
         "product_system_prompt",
         "dashboard_system_prompt",
         "report_system_prompt",
+        "purchase_report_system_prompt",
         "assistant_system_prompt",
     )
     @classmethod

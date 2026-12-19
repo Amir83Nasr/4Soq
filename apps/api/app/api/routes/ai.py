@@ -199,8 +199,9 @@ def _stream_events(
     response_model=AISettingsOut,
     summary="Read AI settings",
     description=(
-        "Effective OpenAI-compatible base URL, model id, the analysis system "
-        "prompts, and whether an API key is stored. The key itself is never returned."
+        "Effective OpenAI-compatible base URL, model id, the stored additional "
+        "system instructions per analysis, and whether an API key is stored. The "
+        "key itself is never returned."
     ),
     responses={403: FORBIDDEN},
 )
@@ -216,10 +217,11 @@ def get_ai_settings(
     response_model=AISettingsOut,
     summary="Update AI settings",
     description=(
-        "Partial update of the AI connection and per-analysis system prompts. "
-        "Omitted fields keep their value; an empty `api_key` keeps the stored key "
-        "unless the base URL changes (which clears it), and empty prompt fields "
-        "restore the built-in defaults. Owner only."
+        "Partial update of the AI connection and per-analysis additional system "
+        "instructions. Omitted fields keep their value; an empty `api_key` keeps "
+        "the stored key unless the base URL changes (which clears it), and empty "
+        "prompt fields clear the additional instructions. Built-in prompts are "
+        "always sent and cannot be replaced. Owner only."
     ),
     responses={403: FORBIDDEN, 422: VALIDATION_ERROR},
 )
@@ -235,6 +237,7 @@ def update_ai_settings(
         product_system_prompt=payload.product_system_prompt,
         dashboard_system_prompt=payload.dashboard_system_prompt,
         report_system_prompt=payload.report_system_prompt,
+        purchase_report_system_prompt=payload.purchase_report_system_prompt,
         assistant_system_prompt=payload.assistant_system_prompt,
     )
     return AISettingsOut.model_validate(view)
@@ -534,11 +537,14 @@ def stream_dashboard_analysis(
     response_model=None,
     summary="Stream an AI analysis of a sales or purchase report",
     description=(
-        "Builds a bounded context from the filtered report (totals, "
-        "previous-period comparison, bounded trend, model and category "
-        "breakdowns, and top products) and streams the model analysis as "
-        "Server-Sent Events. The client sends only the page filters, never a "
-        "prompt or data. Owner and admin only."
+        "Builds a bounded context from the filtered report (totals, previous-period "
+        "comparison with quantity, product and category changes, bounded trend, "
+        "model and category breakdowns, top/declining/growing products with "
+        "current catalog stock, and product concentration; purchase reports also "
+        "include deterministic purchase, inventory, and sales metrics for "
+        "purchase and excess-stock recommendations) and streams the model "
+        "analysis as Server-Sent Events. The client sends only the page filters, "
+        "never a prompt or data. Owner and admin only."
     ),
     responses={
         200: {
@@ -580,7 +586,16 @@ def stream_report_analysis(
             detail=str(exc),
         ) from None
 
-    prompt = report_analysis_prompt(context, system_prompt=str(view["report_system_prompt"]))
+    report_prompt = (
+        view["purchase_report_system_prompt"]
+        if kind == "purchase"
+        else view["report_system_prompt"]
+    )
+    prompt = report_analysis_prompt(
+        context,
+        kind=kind,
+        system_prompt=str(report_prompt),
+    )
 
     def persist(content: str, model_id: str) -> datetime:
         with Session(get_engine()) as db:

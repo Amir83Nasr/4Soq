@@ -721,11 +721,15 @@ def test_dashboard_analysis_streams_server_built_context(
     # The client sends no prompt; the route attaches its own system prompt and
     # aggregate context.
     assert "داشبورد مدیریتی" in captured["system_prompt"]
-    assert "# تحلیل داشبورد مدیریتی — فروشگاه چهارسوق" in captured["system_prompt"]
+    assert "# تحلیل هوشمند وضعیت کسب‌وکار — فروشگاه چهارسوق" in captured["system_prompt"]
     assert "## خلاصه مدیریتی" in captured["system_prompt"]
+    assert "## اقدامات پیشنهادی AI" in captured["system_prompt"]
     assert "این بخش فقط داده است" in captured["content"]
     assert '"catalog"' in captured["content"]
     assert '"activity"' in captured["content"]
+    assert '"sales"' in captured["content"]
+    assert '"inventory_status"' in captured["content"]
+    assert '"category_analysis"' in captured["content"]
     assert '"currency": "Toman"' in captured["content"]
 
     saved_report = client.get(DASHBOARD_ANALYSIS_REPORT_URL)
@@ -784,10 +788,14 @@ def test_dashboard_analysis_context_includes_comparison_sections_and_alerts(
         "app.services.dashboard_analysis.get_settings",
         lambda: SimpleNamespace(app_env="development", resolved_fixture_dir=None),
     )
+    monkeypatch.setattr(
+        "app.services.reports.get_settings",
+        lambda: SimpleNamespace(app_env="development", resolved_fixture_dir=None),
+    )
 
     context = DashboardAnalysisService(session).build(period="7_days")
 
-    assert context["context_version"] == 2
+    assert context["context_version"] == 3
     assert context["activity"]["configured"] is True
     assert len(context["activity"]["daily"]) == 7
     assert context["activity"]["net_cash_toman"] == (
@@ -801,6 +809,43 @@ def test_dashboard_analysis_context_includes_comparison_sections_and_alerts(
     assert comparison["sale_change_percent"] is not None
     assert comparison["purchase_change_percent"] is not None
     assert comparison["reason"] is None
+
+    sales = context["sales"]
+    purchases = context["purchases"]
+    assert sales["available"] is True
+    assert sales["amount"] == context["activity"]["sale_total"]
+    assert sales["invoice_count"] > 0
+    assert sales["quantity"] > 0
+    assert sales["product_count"] > 0
+    assert purchases["available"] is True
+    assert purchases["amount"] == context["activity"]["purchase_total"]
+    assert purchases["invoice_count"] > 0
+    assert comparison["sales"]["previous_invoice_count"] is not None
+    assert comparison["sales"]["invoice_count_change_percent"] is not None
+    assert comparison["sales"]["quantity_change_percent"] is not None
+    assert comparison["purchases"]["product_count_change_percent"] is not None
+
+    assert context["category_analysis"]
+    assert {row["section"] for row in context["category_analysis"]} >= {
+        "لوازم خانگی",
+        "فرش",
+    }
+    first_category = context["category_analysis"][0]
+    assert "sale_change_percent" in first_category
+    assert "purchase_amount" in first_category
+    assert "stock_value" in first_category
+
+    inventory = context["inventory_status"]
+    assert inventory["available"] is True
+    assert inventory["out_of_stock_with_sales"]["count"] >= 0
+    assert inventory["high_stock_low_sales"]["count"] >= 0
+    assert inventory["low_stock_good_sales"]["count"] >= 0
+    assert inventory["no_sales_in_period"]["count"] >= 0
+    products = context["products"]
+    assert products["top_selling"]
+    assert products["top_selling"][0]["quantity"] > 0
+    for key in ("top_purchased", "declining", "rising", "purchased_low_sales"):
+        assert isinstance(products[key], list)
 
     catalog = context["catalog"]
     assert catalog["total"] == 2
@@ -827,6 +872,10 @@ def test_dashboard_analysis_custom_window_uses_selected_range(
     )
     monkeypatch.setattr(
         "app.services.dashboard_analysis.get_settings",
+        lambda: SimpleNamespace(app_env="development", resolved_fixture_dir=None),
+    )
+    monkeypatch.setattr(
+        "app.services.reports.get_settings",
         lambda: SimpleNamespace(app_env="development", resolved_fixture_dir=None),
     )
 

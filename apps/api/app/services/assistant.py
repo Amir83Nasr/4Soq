@@ -229,7 +229,9 @@ class AssistantService:
 
     def build_context(self, query: str) -> dict[str, Any]:
         """One bounded JSON-safe snapshot of the panel for the system prompt."""
-        analysis = DashboardAnalysisService(self._session).build(period=ACTIVITY_PERIOD)
+        analysis = DashboardAnalysisService(self._session).build(
+            period=ACTIVITY_PERIOD, include_details=False
+        )
         sections = DashboardService(self._session).catalog_breakdown()
         categories = CategoryRepository(self._session).list()
         sale_types = SaleTypeRepository(self._session).list()

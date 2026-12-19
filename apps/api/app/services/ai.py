@@ -2,9 +2,9 @@
 
 Every AI feature should call ``AIService.complete`` (or ``stream``) rather than
 building a provider request itself: credentials, error mapping, and timeout
-stay in one place. One configured model serves every feature, and each analysis
-uses its own system prompt (a stored owner/admin override or the built-in
-default).
+stay in one place. One configured model serves every feature; each analysis
+uses its own built-in system prompt, extended by the owner/admin additional
+instructions stored in the settings.
 """
 
 from __future__ import annotations
@@ -32,7 +32,11 @@ from app.repositories import AIConfigRepository
 from app.services.analysis_prompts import (
     ASSISTANT_SYSTEM_PROMPT,
     DASHBOARD_SYSTEM_PROMPT,
+    LEGACY_DASHBOARD_SYSTEM_PROMPTS,
+    LEGACY_PURCHASE_REPORT_SYSTEM_PROMPTS,
+    LEGACY_REPORT_SYSTEM_PROMPTS,
     PRODUCT_SYSTEM_PROMPT,
+    PURCHASE_REPORT_SYSTEM_PROMPT,
     REPORT_SYSTEM_PROMPT,
 )
 
@@ -79,6 +83,7 @@ class EffectiveAIConfig:
     product_system_prompt: str
     dashboard_system_prompt: str
     report_system_prompt: str
+    purchase_report_system_prompt: str
     assistant_system_prompt: str
 
     @property
@@ -105,8 +110,21 @@ def _provider_message(exc: AIError) -> str:
     return "سرویس هوش مصنوعی پاسخ معتبری نداد؛ دوباره تلاش کنید."
 
 
-def _prompt_or_default(stored: str, default: str) -> str:
-    return stored.strip() or default
+def _prompt_text(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def _custom_instructions(stored: str, *built_in: str) -> str:
+    """Return stored additional instructions, ignoring copies of built-in prompts.
+
+    Older installations may have saved a full built-in prompt (current or
+    legacy) from the settings form; sending that as additional instructions
+    would duplicate the base prompt, so it is treated as unset.
+    """
+    candidate = _prompt_text(stored)
+    if not candidate or any(candidate == _prompt_text(item) for item in built_in):
+        return ""
+    return candidate
 
 
 class AIService:
@@ -118,19 +136,26 @@ class AIService:
             base_url=(row.base_url if row is not None else "").strip() or DEFAULT_AI_BASE_URL,
             api_key=(row.api_key if row is not None else None) or "",
             model_id=(row.model_id if row is not None else "").strip() or DEFAULT_AI_MODEL_ID,
-            product_system_prompt=_prompt_or_default(
+            product_system_prompt=_custom_instructions(
                 row.product_system_prompt if row is not None else "",
                 PRODUCT_SYSTEM_PROMPT,
             ),
-            dashboard_system_prompt=_prompt_or_default(
+            dashboard_system_prompt=_custom_instructions(
                 row.dashboard_system_prompt if row is not None else "",
                 DASHBOARD_SYSTEM_PROMPT,
+                *LEGACY_DASHBOARD_SYSTEM_PROMPTS,
             ),
-            report_system_prompt=_prompt_or_default(
+            report_system_prompt=_custom_instructions(
                 row.report_system_prompt if row is not None else "",
                 REPORT_SYSTEM_PROMPT,
+                *LEGACY_REPORT_SYSTEM_PROMPTS,
             ),
-            assistant_system_prompt=_prompt_or_default(
+            purchase_report_system_prompt=_custom_instructions(
+                row.purchase_report_system_prompt if row is not None else "",
+                PURCHASE_REPORT_SYSTEM_PROMPT,
+                *LEGACY_PURCHASE_REPORT_SYSTEM_PROMPTS,
+            ),
+            assistant_system_prompt=_custom_instructions(
                 row.assistant_system_prompt if row is not None else "",
                 ASSISTANT_SYSTEM_PROMPT,
             ),
@@ -145,6 +170,7 @@ class AIService:
             "product_system_prompt": effective.product_system_prompt,
             "dashboard_system_prompt": effective.dashboard_system_prompt,
             "report_system_prompt": effective.report_system_prompt,
+            "purchase_report_system_prompt": effective.purchase_report_system_prompt,
             "assistant_system_prompt": effective.assistant_system_prompt,
             "api_key_set": bool(effective.api_key),
             "configured": effective.configured,
@@ -159,6 +185,7 @@ class AIService:
         product_system_prompt: str | None = None,
         dashboard_system_prompt: str | None = None,
         report_system_prompt: str | None = None,
+        purchase_report_system_prompt: str | None = None,
         assistant_system_prompt: str | None = None,
     ) -> dict[str, object]:
         row = self._config.ensure()
@@ -177,6 +204,8 @@ class AIService:
             row.dashboard_system_prompt = dashboard_system_prompt.strip()
         if report_system_prompt is not None:
             row.report_system_prompt = report_system_prompt.strip()
+        if purchase_report_system_prompt is not None:
+            row.purchase_report_system_prompt = purchase_report_system_prompt.strip()
         if assistant_system_prompt is not None:
             row.assistant_system_prompt = assistant_system_prompt.strip()
         if api_key is not None and api_key != "":

@@ -63,11 +63,36 @@ class ActivityCatalogRow(NamedTuple):
     stock_value: int
 
 
+class InventorySnapshotRow(NamedTuple):
+    external_id: int | None
+    sku: str
+    name: str
+    stock: float
+    price: float
+    main_group_name: str | None
+    main_group_id: int | None
+
+
 class InventoryAlertRow(NamedTuple):
     name: str
     sku: str
     stock: float
     price: float
+    main_group_name: str | None
+    main_group_id: int | None
+
+
+class PurchaseCatalogRow(NamedTuple):
+    """Active product facts for purchase and inventory AI analysis."""
+
+    id: int
+    external_id: int | None
+    sku: str
+    name: str
+    unit_name: str | None
+    stock: float
+    price: float
+    buy_price: float | None
     main_group_name: str | None
     main_group_id: int | None
 
@@ -264,6 +289,30 @@ class ProductRepository:
             select(Product).where(Product.external_id.in_(external_ids))
         ).scalars()
         return {p.external_id: p for p in rows if p.external_id is not None}
+
+    def stock_lookup(
+        self, *, external_ids: set[int], skus: set[str]
+    ) -> tuple[dict[int, float], dict[str, float]]:
+        """Current catalog stock by Parsina goodId and by SKU for AI analysis."""
+        if not external_ids and not skus:
+            return {}, {}
+        criteria: list[ColumnElement[bool]] = []
+        if external_ids:
+            criteria.append(Product.external_id.in_(external_ids))
+        if skus:
+            criteria.append(Product.sku.in_(skus))
+        rows = self._session.execute(
+            select(Product.external_id, Product.sku, Product.stock).where(or_(*criteria))
+        ).all()
+        by_id: dict[int, float] = {}
+        by_sku: dict[str, float] = {}
+        for external_id, sku, stock in rows:
+            value = round(float(stock or 0), 3)
+            if external_id is not None:
+                by_id[int(external_id)] = value
+            if sku:
+                by_sku[str(sku).strip()] = value
+        return by_id, by_sku
 
     def vat_rates(
         self, *, external_ids: set[int], skus: set[str]
@@ -501,6 +550,79 @@ class ProductRepository:
                 stock_value=int(stock_value or 0),
             )
             for external_id, sku, name, group_id, stock_value in rows
+        ]
+
+    def inventory_snapshot(self) -> list[InventorySnapshotRow]:
+        """Active products' stock and price for the dashboard AI analysis."""
+        rows = self._session.execute(
+            select(
+                Product.external_id,
+                Product.sku,
+                Product.name,
+                Product.stock,
+                Product.price,
+                Product.main_group_name,
+                Product.main_group_id,
+            )
+            .where(Product.is_active.is_(True))
+            .order_by(Product.id)
+        ).all()
+        return [
+            InventorySnapshotRow(
+                external_id=int(external_id) if external_id is not None else None,
+                sku=str(sku or ""),
+                name=str(name),
+                stock=float(stock or 0),
+                price=float(price or 0),
+                main_group_name=str(group_name) if group_name else None,
+                main_group_id=int(group_id) if group_id is not None else None,
+            )
+            for external_id, sku, name, stock, price, group_name, group_id in rows
+        ]
+
+    def purchase_catalog(self) -> list[PurchaseCatalogRow]:
+        """Active catalog rows with stock, price, and buy cost for analysis."""
+        rows = self._session.execute(
+            select(
+                Product.id,
+                Product.external_id,
+                Product.sku,
+                Product.name,
+                Product.unit_name,
+                Product.stock,
+                Product.price,
+                Product.buy_price,
+                Product.main_group_name,
+                Product.main_group_id,
+            )
+            .where(Product.is_active.is_(True))
+            .order_by(Product.id)
+        ).all()
+        return [
+            PurchaseCatalogRow(
+                id=int(product_id),
+                external_id=int(external_id) if external_id is not None else None,
+                sku=str(sku or ""),
+                name=str(name),
+                unit_name=str(unit_name) if unit_name else None,
+                stock=float(stock or 0),
+                price=float(price or 0),
+                buy_price=float(buy_price) if buy_price is not None else None,
+                main_group_name=str(group_name) if group_name else None,
+                main_group_id=int(group_id) if group_id is not None else None,
+            )
+            for (
+                product_id,
+                external_id,
+                sku,
+                name,
+                unit_name,
+                stock,
+                price,
+                buy_price,
+                group_name,
+                group_id,
+            ) in rows
         ]
 
     def report_catalog(self, *, limit: int = 200) -> list[Product]:

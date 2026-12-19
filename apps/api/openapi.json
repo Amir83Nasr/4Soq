@@ -68,7 +68,7 @@
           "AI"
         ],
         "summary": "Read AI settings",
-        "description": "Effective OpenAI-compatible base URL, model id, the analysis system prompts, and whether an API key is stored. The key itself is never returned.",
+        "description": "Effective OpenAI-compatible base URL, model id, the stored additional system instructions per analysis, and whether an API key is stored. The key itself is never returned.",
         "operationId": "get_ai_settings",
         "responses": {
           "200": {
@@ -113,7 +113,7 @@
           "AI"
         ],
         "summary": "Update AI settings",
-        "description": "Partial update of the AI connection and per-analysis system prompts. Omitted fields keep their value; an empty `api_key` keeps the stored key unless the base URL changes (which clears it), and empty prompt fields restore the built-in defaults. Owner only.",
+        "description": "Partial update of the AI connection and per-analysis additional system instructions. Omitted fields keep their value; an empty `api_key` keeps the stored key unless the base URL changes (which clears it), and empty prompt fields clear the additional instructions. Built-in prompts are always sent and cannot be replaced. Owner only.",
         "operationId": "update_ai_settings",
         "requestBody": {
           "content": {
@@ -593,7 +593,7 @@
           "AI"
         ],
         "summary": "Stream an AI analysis of a sales or purchase report",
-        "description": "Builds a bounded context from the filtered report (totals, previous-period comparison, bounded trend, model and category breakdowns, and top products) and streams the model analysis as Server-Sent Events. The client sends only the page filters, never a prompt or data. Owner and admin only.",
+        "description": "Builds a bounded context from the filtered report (totals, previous-period comparison with quantity, product and category changes, bounded trend, model and category breakdowns, top/declining/growing products with current catalog stock, and product concentration; purchase reports also include deterministic purchase, inventory, and sales metrics for purchase and excess-stock recommendations) and streams the model analysis as Server-Sent Events. The client sends only the page filters, never a prompt or data. Owner and admin only.",
         "operationId": "stream_report_analysis",
         "security": [
           {
@@ -6022,7 +6022,7 @@
               }
             ],
             "title": "Product System Prompt",
-            "description": "Product-analysis system prompt; an empty string restores the default."
+            "description": "Additional instructions for product analysis appended to the built-in prompt; an empty string clears them."
           },
           "dashboard_system_prompt": {
             "anyOf": [
@@ -6035,7 +6035,7 @@
               }
             ],
             "title": "Dashboard System Prompt",
-            "description": "Dashboard-analysis system prompt; an empty string restores the default."
+            "description": "Additional instructions for dashboard analysis appended to the built-in prompt; an empty string clears them."
           },
           "report_system_prompt": {
             "anyOf": [
@@ -6048,7 +6048,20 @@
               }
             ],
             "title": "Report System Prompt",
-            "description": "Report-analysis system prompt; an empty string restores the default."
+            "description": "Additional instructions for sales-report analysis appended to the built-in prompt; an empty string clears them."
+          },
+          "purchase_report_system_prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Report System Prompt",
+            "description": "Additional instructions for purchase-report analysis appended to the built-in prompt; an empty string clears them."
           },
           "assistant_system_prompt": {
             "anyOf": [
@@ -6061,7 +6074,7 @@
               }
             ],
             "title": "Assistant System Prompt",
-            "description": "Assistant chat system prompt; an empty string restores the default."
+            "description": "Additional instructions for the assistant chat appended to the built-in prompt; an empty string clears them."
           }
         },
         "type": "object",
@@ -6090,22 +6103,27 @@
           "product_system_prompt": {
             "type": "string",
             "title": "Product System Prompt",
-            "description": "Effective system prompt for product analysis (stored or built-in default)."
+            "description": "Additional instructions for product analysis appended to the built-in prompt (empty when unset)."
           },
           "dashboard_system_prompt": {
             "type": "string",
             "title": "Dashboard System Prompt",
-            "description": "Effective system prompt for dashboard analysis (stored or built-in default)."
+            "description": "Additional instructions for dashboard analysis appended to the built-in prompt (empty when unset)."
           },
           "report_system_prompt": {
             "type": "string",
             "title": "Report System Prompt",
-            "description": "Effective system prompt for report analysis (stored or built-in default)."
+            "description": "Additional instructions for sales-report analysis appended to the built-in prompt (empty when unset)."
+          },
+          "purchase_report_system_prompt": {
+            "type": "string",
+            "title": "Purchase Report System Prompt",
+            "description": "Additional instructions for purchase-report analysis appended to the built-in prompt (empty when unset)."
           },
           "assistant_system_prompt": {
             "type": "string",
             "title": "Assistant System Prompt",
-            "description": "Effective system prompt for the assistant chat (stored or built-in default)."
+            "description": "Additional instructions for the assistant chat appended to the built-in prompt (empty when unset)."
           },
           "api_key_set": {
             "type": "boolean",
@@ -6125,6 +6143,7 @@
           "product_system_prompt",
           "dashboard_system_prompt",
           "report_system_prompt",
+          "purchase_report_system_prompt",
           "assistant_system_prompt",
           "api_key_set",
           "configured"

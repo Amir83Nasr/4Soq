@@ -14,9 +14,11 @@ from app.repositories.competitor_sync import CompetitorSyncStateRepository
 from app.repositories.products import (
     SHOW_ALL_MAX,
     InventoryAlertRow,
+    InventorySnapshotRow,
     ProductFilters,
     ProductRepository,
     ProductSort,
+    PurchaseCatalogRow,
 )
 from app.repositories.settings import SettingsRepository, SuggestedPriceFormulaRepository
 from app.repositories.sync import SyncStateRepository
@@ -33,7 +35,9 @@ __all__ = [
     "CompetitorRepository",
     "CompetitorSyncStateRepository",
     "InventoryAlertRow",
+    "InventorySnapshotRow",
     "ProductFilters",
+    "PurchaseCatalogRow",
     "ProductRepository",
     "ProductSort",
     "SaleTypeRepository",

@@ -3,10 +3,15 @@
 import { useEffect, useState } from "react"
 
 import { SettingsLoadError } from "./settings-load-error"
-import { FlaskConical } from "lucide-react"
+import { ChevronDown, FlaskConical } from "lucide-react"
 
 import { BusyLabel } from "@workspace/ui/primitives/busy-label"
 import { Button } from "@workspace/ui/primitives/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@workspace/ui/primitives/collapsible"
 import { Input } from "@workspace/ui/primitives/input"
 import { Spinner } from "@workspace/ui/primitives/spinner"
 import { toast } from "@workspace/ui/primitives/sonner"
@@ -16,7 +21,7 @@ import { api, type AISettings } from "@/lib/api"
 
 const TEST_PROMPT = "سلام! در یک جمله کوتاه بگو آماده‌ای."
 
-/** AI connection and per-analysis system-prompt editor for management accounts. */
+/** AI connection and per-analysis additional-instructions editor for management accounts. */
 export function AISettingsForm() {
   const [baseUrl, setBaseUrl] = useState("")
   const [apiKey, setApiKey] = useState("")
@@ -24,6 +29,7 @@ export function AISettingsForm() {
   const [productPrompt, setProductPrompt] = useState("")
   const [dashboardPrompt, setDashboardPrompt] = useState("")
   const [reportPrompt, setReportPrompt] = useState("")
+  const [purchaseReportPrompt, setPurchaseReportPrompt] = useState("")
   const [assistantPrompt, setAssistantPrompt] = useState("")
   const [apiKeySet, setApiKeySet] = useState(false)
   const [loaded, setLoaded] = useState(false)
@@ -38,6 +44,7 @@ export function AISettingsForm() {
     setProductPrompt(data.product_system_prompt ?? "")
     setDashboardPrompt(data.dashboard_system_prompt ?? "")
     setReportPrompt(data.report_system_prompt ?? "")
+    setPurchaseReportPrompt(data.purchase_report_system_prompt ?? "")
     setAssistantPrompt(data.assistant_system_prompt ?? "")
     setApiKeySet(data.api_key_set)
     setApiKey("")
@@ -74,6 +81,7 @@ export function AISettingsForm() {
         product_system_prompt: productPrompt,
         dashboard_system_prompt: dashboardPrompt,
         report_system_prompt: reportPrompt,
+        purchase_report_system_prompt: purchaseReportPrompt,
         assistant_system_prompt: assistantPrompt,
       })
       apply(data)
@@ -174,78 +182,44 @@ export function AISettingsForm() {
         </label>
       </div>
       <div className="flex flex-col gap-2 border-t border-border/70 pt-4">
-        <h2 className="text-sm font-semibold">دستورهای سیستمی هوش مصنوعی</h2>
+        <h2 className="text-sm font-semibold">دستورهای تکمیلی هوش مصنوعی</h2>
         <p className="text-xs leading-6 text-muted-foreground">
-          هر بخش متن جداگانه خود را به‌عنوان System Prompt به مدل می‌فرستد. خالی
-          گذاشتن هر فیلد، متن پیش‌فرض آن بخش را برمی‌گرداند.
+          هر بخش یک دستور سیستمی پایه دارد که همیشه به مدل فرستاده می‌شود. متن
+          این فیلدها به انتهای همان دستور پایه اضافه می‌شود و جایگزین آن نمی‌شود؛
+          خالی گذاشتن هر فیلد یعنی هیچ دستور تکمیلی برای آن بخش فرستاده نمی‌شود.
         </p>
       </div>
       <div className="grid gap-3">
-        <label className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium">دستور سیستمی تحلیل کالا</span>
-          <Textarea
-            dir="rtl"
-            rows={8}
-            value={productPrompt}
-            onChange={(e) => setProductPrompt(e.target.value)}
-            aria-label="دستور سیستمی تحلیل کالا"
-            className="min-h-44 text-xs leading-6"
-          />
-          <span className="text-xs text-muted-foreground">
-            برای تحلیل یک کالای خاص: فروش، موجودی، خرید، قیمت و رقبا.
-          </span>
-        </label>
-        <label className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium">
-            دستور سیستمی تحلیل داشبورد
-          </span>
-          <Textarea
-            dir="rtl"
-            rows={8}
-            value={dashboardPrompt}
-            onChange={(e) => setDashboardPrompt(e.target.value)}
-            aria-label="دستور سیستمی تحلیل داشبورد"
-            className="min-h-44 text-xs leading-6"
-          />
-          <span className="text-xs text-muted-foreground">
-            برای تحلیل کلی فروش، خرید، جریان نقدی، موجودی و بازار در بازه
-            انتخابی.
-          </span>
-        </label>
-        <label className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium">
-            دستور سیستمی تحلیل گزارش خرید و فروش
-          </span>
-          <Textarea
-            dir="rtl"
-            rows={8}
-            value={reportPrompt}
-            onChange={(e) => setReportPrompt(e.target.value)}
-            aria-label="دستور سیستمی تحلیل گزارش خرید و فروش"
-            className="min-h-44 text-xs leading-6"
-          />
-          <span className="text-xs text-muted-foreground">
-            برای تحلیل گزارش فیلترشده فروش یا خرید با مدل‌ها، دسته‌بندی‌ها و محصولات
-            کلیدی.
-          </span>
-        </label>
-        <label className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium">
-            دستور سیستمی دستیار هوشمند
-          </span>
-          <Textarea
-            dir="rtl"
-            rows={8}
-            value={assistantPrompt}
-            onChange={(e) => setAssistantPrompt(e.target.value)}
-            aria-label="دستور سیستمی دستیار هوشمند"
-            className="min-h-44 text-xs leading-6"
-          />
-          <span className="text-xs text-muted-foreground">
-            برای گفتگوی دستیار هوشمند درباره داده‌های زنده پنل؛ داده‌های پنل
-            به‌صورت خودکار به انتهای متن اضافه می‌شوند.
-          </span>
-        </label>
+        <PromptCard
+          title="دستورهای تکمیلی تحلیل کالا"
+          hint="اختیاری؛ به دستور پایه تحلیل کالا اضافه می‌شود: فروش، موجودی، خرید، قیمت و رقبا."
+          value={productPrompt}
+          onChange={setProductPrompt}
+        />
+        <PromptCard
+          title="دستورهای تکمیلی تحلیل داشبورد"
+          hint="اختیاری؛ به دستور پایه تحلیل داشبورد اضافه می‌شود: فروش، خرید، جریان نقدی، موجودی و بازار در بازه انتخابی."
+          value={dashboardPrompt}
+          onChange={setDashboardPrompt}
+        />
+        <PromptCard
+          title="دستورهای تکمیلی تحلیل گزارش فروش"
+          hint="اختیاری؛ به دستور پایه تحلیل گزارش فروش اضافه می‌شود: شاخص‌ها، پرفروش‌ها، افت فروش، دسته‌بندی‌ها، موجودی و پیشنهادهای عملیاتی."
+          value={reportPrompt}
+          onChange={setReportPrompt}
+        />
+        <PromptCard
+          title="دستورهای تکمیلی تحلیل گزارش خرید"
+          hint="اختیاری؛ به دستور پایه تحلیل گزارش خرید اضافه می‌شود: پیشنهاد خرید فوری و برنامه‌ریزی‌شده و پیشنهاد افزایش فروش کالاهای دارای موجودی مازاد."
+          value={purchaseReportPrompt}
+          onChange={setPurchaseReportPrompt}
+        />
+        <PromptCard
+          title="دستورهای تکمیلی دستیار هوشمند"
+          hint="اختیاری؛ به دستور پایه دستیار هوشمند اضافه می‌شود؛ داده‌های زنده پنل همیشه به‌صورت خودکار توسط سرور اضافه می‌شوند."
+          value={assistantPrompt}
+          onChange={setAssistantPrompt}
+        />
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <Button
@@ -278,5 +252,48 @@ export function AISettingsForm() {
         </Button>
       </div>
     </div>
+  )
+}
+
+/** Collapsible prompt editor card — starts closed to keep the settings page compact. */
+function PromptCard({
+  title,
+  hint,
+  value,
+  onChange,
+}: {
+  title: string
+  hint: string
+  value: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <Collapsible
+      defaultOpen={false}
+      className="group/collapsible overflow-hidden rounded-2xl border bg-card"
+    >
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-3 text-start transition-colors hover:bg-muted/40 focus-visible:outline-1 focus-visible:outline-ring data-panel-open:border-b md:px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <ChevronDown
+            className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-data-panel-open/collapsible:rotate-180"
+            aria-hidden="true"
+          />
+          <span className="text-sm font-medium">{title}</span>
+        </div>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="transition-[height] duration-200 ease-out data-ending-style:h-0 data-starting-style:h-0 data-open:h-(--collapsible-panel-height)">
+        <label className="flex flex-col gap-1.5 p-3 md:p-4">
+          <Textarea
+            dir="rtl"
+            rows={8}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            aria-label={title}
+            className="min-h-44 text-xs leading-6"
+          />
+          <span className="text-xs text-muted-foreground">{hint}</span>
+        </label>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }

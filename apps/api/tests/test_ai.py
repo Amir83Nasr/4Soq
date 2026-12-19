@@ -301,10 +301,13 @@ def test_ai_settings_defaults(client: TestClient) -> None:
     assert data["api_key_set"] is False
     assert data["configured"] is False
     assert "system_prompt" not in data
-    assert "تحلیل‌گر کالا" in data["product_system_prompt"]
-    assert "داشبورد مدیریتی" in data["dashboard_system_prompt"]
-    assert "گزارش فروش و خرید" in data["report_system_prompt"]
-    assert "دستیار هوشمند" in data["assistant_system_prompt"]
+    # Built-in prompts are always sent by the server; the settings fields hold
+    # only additional instructions and start empty.
+    assert data["product_system_prompt"] == ""
+    assert data["dashboard_system_prompt"] == ""
+    assert data["report_system_prompt"] == ""
+    assert data["purchase_report_system_prompt"] == ""
+    assert data["assistant_system_prompt"] == ""
 
 
 def test_ai_settings_update_never_returns_the_key(client: TestClient) -> None:
@@ -318,6 +321,7 @@ def test_ai_settings_update_never_returns_the_key(client: TestClient) -> None:
             "product_system_prompt": "دستور دلخواه کالا",
             "dashboard_system_prompt": "دستور دلخواه داشبورد",
             "report_system_prompt": "دستور دلخواه گزارش",
+            "purchase_report_system_prompt": "دستور دلخواه گزارش خرید",
             "assistant_system_prompt": "دستور دلخواه دستیار",
         },
     )
@@ -328,6 +332,7 @@ def test_ai_settings_update_never_returns_the_key(client: TestClient) -> None:
     assert data["product_system_prompt"] == "دستور دلخواه کالا"
     assert data["dashboard_system_prompt"] == "دستور دلخواه داشبورد"
     assert data["report_system_prompt"] == "دستور دلخواه گزارش"
+    assert data["purchase_report_system_prompt"] == "دستور دلخواه گزارش خرید"
     assert data["assistant_system_prompt"] == "دستور دلخواه دستیار"
     assert "system_prompt" not in data
     assert data["api_key_set"] is True
@@ -347,17 +352,54 @@ def test_ai_settings_update_never_returns_the_key(client: TestClient) -> None:
     assert kept.json()["configured"] is True
     assert kept.json()["dashboard_system_prompt"] == "دستور دلخواه داشبورد"
 
-    # An empty prompt restores the built-in default.
+    # An empty prompt clears the additional instructions.
     reset = client.put(SETTINGS_URL, json={"dashboard_system_prompt": "  "})
     assert reset.status_code == 200, reset.text
-    assert "داشبورد مدیریتی" in reset.json()["dashboard_system_prompt"]
+    assert reset.json()["dashboard_system_prompt"] == ""
     assert reset.json()["product_system_prompt"] == "دستور دلخواه کالا"
     assert reset.json()["assistant_system_prompt"] == "دستور دلخواه دستیار"
 
-    # The assistant prompt also falls back to its built-in default when empty.
     reset_assistant = client.put(SETTINGS_URL, json={"assistant_system_prompt": ""})
     assert reset_assistant.status_code == 200, reset_assistant.text
-    assert "دستیار هوشمند" in reset_assistant.json()["assistant_system_prompt"]
+    assert reset_assistant.json()["assistant_system_prompt"] == ""
+
+    reset_purchase = client.put(SETTINGS_URL, json={"purchase_report_system_prompt": ""})
+    assert reset_purchase.status_code == 200, reset_purchase.text
+    assert reset_purchase.json()["purchase_report_system_prompt"] == ""
+    assert reset_purchase.json()["report_system_prompt"] == "دستور دلخواه گزارش"
+
+
+def test_ai_settings_ignore_stored_legacy_default_prompts(client: TestClient) -> None:
+    from app.services.analysis_prompts import (
+        LEGACY_DASHBOARD_SYSTEM_PROMPTS,
+        LEGACY_PURCHASE_REPORT_SYSTEM_PROMPTS,
+        LEGACY_REPORT_SYSTEM_PROMPTS,
+    )
+
+    legacy_report = LEGACY_REPORT_SYSTEM_PROMPTS[0]
+    legacy_dashboard = LEGACY_DASHBOARD_SYSTEM_PROMPTS[0]
+    assert "## روند زمانی" in legacy_report
+    assert "## قیمت رقبا" in legacy_dashboard
+
+    login_owner(client)
+    saved = client.put(
+        SETTINGS_URL,
+        json={
+            "dashboard_system_prompt": legacy_dashboard.replace("\n", "\r\n"),
+            "report_system_prompt": legacy_report,
+            "purchase_report_system_prompt": LEGACY_PURCHASE_REPORT_SYSTEM_PROMPTS[0],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    data = saved.json()
+    # Stored copies of built-in prompts are ignored as additional instructions.
+    assert data["dashboard_system_prompt"] == ""
+    assert data["report_system_prompt"] == ""
+    assert data["purchase_report_system_prompt"] == ""
+
+    custom = client.put(SETTINGS_URL, json={"report_system_prompt": "دستور سفارشی فروش"})
+    assert custom.status_code == 200, custom.text
+    assert custom.json()["report_system_prompt"] == "دستور سفارشی فروش"
 
 
 def test_ai_settings_empty_endpoint_fields_fall_back_to_defaults(client: TestClient) -> None:
@@ -414,6 +456,10 @@ def test_ai_settings_reject_invalid_values(client: TestClient) -> None:
     assert client.put(SETTINGS_URL, json={"product_system_prompt": "x" * 20_001}).status_code == 422
     assert (
         client.put(SETTINGS_URL, json={"assistant_system_prompt": "x" * 20_001}).status_code == 422
+    )
+    assert (
+        client.put(SETTINGS_URL, json={"purchase_report_system_prompt": "x" * 20_001}).status_code
+        == 422
     )
 
 
@@ -785,4 +831,7 @@ def test_analysis_route_uses_saved_system_prompt(
 
     response = client.post("/api/v1/ai/dashboard/analysis")
     assert response.status_code == 200, response.text
-    assert captured["system_prompt"] == "دستور سیاستی داشبورد"
+    system_prompt = captured["system_prompt"]
+    assert "داشبورد مدیریتی" in system_prompt
+    assert "## خلاصه مدیریتی" in system_prompt
+    assert system_prompt.endswith("دستور سیاستی داشبورد")
