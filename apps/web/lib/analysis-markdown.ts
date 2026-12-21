@@ -5,6 +5,7 @@ export type TableAlignment = "start" | "center" | "end"
 export type ListItem = {
   text: string
   level: number
+  checked?: boolean
 }
 
 export type MarkdownBlock =
@@ -13,7 +14,7 @@ export type MarkdownBlock =
   | { type: "quote"; text: string }
   | { type: "code"; lines: string[] }
   | { type: "ul"; items: ListItem[] }
-  | { type: "ol"; items: ListItem[] }
+  | { type: "ol"; start?: number; items: ListItem[] }
   | {
       type: "table"
       header: string[]
@@ -36,13 +37,14 @@ const HEADING_PATTERN = /^\s{0,3}(#{1,6})\s+(.*)$/
 const HR_PATTERN = /^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/
 const QUOTE_PATTERN = /^\s*>\s?(.*)$/
 const UL_PATTERN = /^(\s*)[-*+]\s+(.*)$/
-const OL_PATTERN = /^(\s*)[0-9۰-۹]+[.)]\s+(.*)$/
+const OL_PATTERN = /^(\s*)([0-9۰-۹]+)[.)]\s+(.*)$/
+const TASK_PATTERN = /^\[([ xX✓✔]?)\]\s+(.*)$/
 const FENCE_PATTERN = /^\s*```/
 const TABLE_SEPARATOR_PATTERN =
   /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
 
 const INLINE_PATTERN_SOURCE =
-  /\\([\\`*_{}[\]()#+\-.!~|])|<br\s*\/?>|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*\*\*([^*\n]+)\*\*\*|___([^_\n]+)___|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~\n]+)~~|\*([^*\n]+)\*|_([^_\n]+)_|`([^`]+)`/i
+  /\\([\\`*_{}[\]()#+\-.!~|])|<br\s*\/?>|\[([^\]]+)\]\(((?:https?:\/\/|\/(?!\/))[^\s)]*)\)|\*\*\*([^*\n]+)\*\*\*|___([^_\n]+)___|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~\n]+)~~|\*([^*\n]+)\*|_([^_\n]+)_|`([^`]+)`/i
 
 function isTableRow(line: string): boolean {
   return line.includes("|")
@@ -93,6 +95,14 @@ function indentLevel(whitespace: string): number {
     width += ch === "\t" ? 2 : 1
   }
   return Math.min(3, Math.floor(width / 2))
+}
+
+function parseDigitNumber(raw: string): number {
+  const ascii = raw.replace(/[۰-۹]/g, (digit) =>
+    String(digit.charCodeAt(0) - 0x06f0)
+  )
+  const parsed = Number.parseInt(ascii, 10)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1
 }
 
 function startsBlock(line: string): boolean {
@@ -168,10 +178,21 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
       while (index < lines.length) {
         const match = UL_PATTERN.exec(lines[index] ?? "")
         if (!match) break
-        items.push({
-          level: indentLevel(match[1] ?? ""),
-          text: match[2] ?? "",
-        })
+        const rawText = match[2] ?? ""
+        const taskMatch = TASK_PATTERN.exec(rawText)
+        if (taskMatch) {
+          const marker = taskMatch[1] ?? ""
+          items.push({
+            level: indentLevel(match[1] ?? ""),
+            text: taskMatch[2] ?? "",
+            checked: marker !== "" && marker !== " ",
+          })
+        } else {
+          items.push({
+            level: indentLevel(match[1] ?? ""),
+            text: rawText,
+          })
+        }
         index += 1
       }
       blocks.push({ type: "ul", items })
@@ -180,16 +201,37 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
 
     if (OL_PATTERN.test(line)) {
       const items: ListItem[] = []
+      const firstMatch = OL_PATTERN.exec(line)
+      const explicitStart = parseDigitNumber(firstMatch?.[2] ?? "1")
       while (index < lines.length) {
         const match = OL_PATTERN.exec(lines[index] ?? "")
         if (!match) break
         items.push({
           level: indentLevel(match[1] ?? ""),
-          text: match[2] ?? "",
+          text: match[3] ?? "",
         })
         index += 1
       }
-      blocks.push({ type: "ol", items })
+      // Continue numbering when an ordered list resumes after nested bullets
+      // (or right after a previous ordered block) with lazy "1." markers.
+      let start = explicitStart
+      if (explicitStart === 1) {
+        const prev = blocks[blocks.length - 1]
+        const beforePrev = blocks[blocks.length - 2]
+        if (prev?.type === "ol") {
+          start = (prev.start ?? 1) + prev.items.length
+        } else if (prev?.type === "ul" && beforePrev?.type === "ol") {
+          const lastOlText =
+            beforePrev.items[beforePrev.items.length - 1]?.text.trim() ?? ""
+          const hasIndentedSublist = prev.items.some((item) => item.level > 0)
+          const introducesSublist =
+            beforePrev.items.length === 1 || /[:：][*_]*\s*$/.test(lastOlText)
+          if (hasIndentedSublist || introducesSublist) {
+            start = (beforePrev.start ?? 1) + beforePrev.items.length
+          }
+        }
+      }
+      blocks.push({ type: "ol", start, items })
       continue
     }
 

@@ -157,9 +157,44 @@ blockquote {
 ul, ol {
   max-width: 100%;
   margin: 0 0 3mm;
-  padding-inline-start: 6mm;
+  padding-inline-start: 6.5mm;
   padding-inline-end: 0;
   text-align: right;
+}
+ol {
+  list-style-type: persian;
+}
+ul.task-list {
+  list-style: none;
+  padding-inline-start: 0;
+}
+li.task-item {
+  list-style: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 2mm;
+}
+.task-box {
+  flex-shrink: 0;
+  width: 3.4mm;
+  height: 3.4mm;
+  margin-top: 1.1mm;
+  border: 0.35mm solid #64748b;
+  border-radius: 0.8mm;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2.6mm;
+  line-height: 1;
+}
+.task-box.checked {
+  background: #1e3a5f;
+  border-color: #1e3a5f;
+  color: #fff;
+}
+.task-text.checked {
+  color: #64748b;
+  text-decoration: line-through;
 }
 li {
   margin: 0 0 1.4mm;
@@ -335,16 +370,33 @@ export function renderAnalysisPdfBodyHtml(options: {
         case "ul":
         case "ol": {
           const tag = block.type
+          const allTasks =
+            tag === "ul" &&
+            block.items.length > 0 &&
+            block.items.every((item) => item.checked !== undefined)
+          const startAttr =
+            block.type === "ol" && block.start && block.start !== 1
+              ? ` start="${block.start}"`
+              : ""
+          const listClass = allTasks ? ' class="task-list"' : ""
           const items = block.items
             .map((item) => {
               const style =
                 item.level > 0
                   ? ` style="margin-inline-start:${item.level * 5}mm"`
                   : ""
+              if (item.checked !== undefined) {
+                const boxClass = item.checked ? "task-box checked" : "task-box"
+                const textClass = item.checked
+                  ? "task-text checked"
+                  : "task-text"
+                const mark = item.checked ? "&#10003;" : ""
+                return `<li class="task-item"${style}><span class="${boxClass}">${mark}</span><span class="${textClass}">${renderInlineHtml(item.text)}</span></li>`
+              }
               return `<li${style}>${renderInlineHtml(item.text)}</li>`
             })
             .join("")
-          return `<${tag}>${items}</${tag}>`
+          return `<${tag}${startAttr}${listClass}>${items}</${tag}>`
         }
         case "table": {
           const colCount = block.header.length

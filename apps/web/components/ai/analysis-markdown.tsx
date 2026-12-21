@@ -1,4 +1,6 @@
 import type { ReactNode } from "react"
+import Link from "next/link"
+import { Check } from "lucide-react"
 
 import { cn } from "@workspace/ui/lib/utils"
 
@@ -19,6 +21,17 @@ function renderTokens(tokens: InlineToken[], keyPrefix: string): ReactNode[] {
       case "br":
         return <br key={key} />
       case "link":
+        if (token.url.startsWith("/") && !token.url.startsWith("//")) {
+          return (
+            <Link
+              key={key}
+              href={token.url}
+              className="text-primary underline underline-offset-4 hover:text-primary/80"
+            >
+              {token.text}
+            </Link>
+          )
+        }
         return (
           <a
             key={key}
@@ -165,35 +178,91 @@ export function AnalysisMarkdown({
                 <code>{block.lines.join("\n")}</code>
               </pre>
             )
-          case "ul":
+          case "ul": {
+            const allTasks =
+              block.items.length > 0 &&
+              block.items.every((item) => item.checked !== undefined)
             return (
               <ul
                 key={blockIndex}
-                className="flex list-disc flex-col gap-1 ps-5 marker:text-muted-foreground"
+                className={cn(
+                  "flex flex-col gap-1 marker:text-muted-foreground",
+                  allTasks ? "list-none ps-0" : "list-disc ps-5"
+                )}
               >
-                {block.items.map((item, itemIndex) => (
-                  <li
-                    key={itemIndex}
-                    className="leading-7"
-                    style={
-                      item.level > 0
-                        ? { marginInlineStart: `${item.level * 16}px` }
-                        : undefined
-                    }
-                  >
-                    {renderInline(item.text, `ul-${blockIndex}-${itemIndex}`)}
-                    {isLast && itemIndex === block.items.length - 1
-                      ? cursor
-                      : null}
-                  </li>
-                ))}
+                {block.items.map((item, itemIndex) => {
+                  const isTask = item.checked !== undefined
+                  const isLastItem =
+                    isLast && itemIndex === block.items.length - 1
+                  return (
+                    <li
+                      key={itemIndex}
+                      className={cn(
+                        "leading-7",
+                        isTask && "flex list-none items-start gap-2",
+                        isTask && !allTasks && "-ms-5"
+                      )}
+                      style={
+                        item.level > 0
+                          ? { marginInlineStart: `${item.level * 16}px` }
+                          : undefined
+                      }
+                    >
+                      {isTask ? (
+                        <>
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              "mt-1.5 flex size-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors",
+                              item.checked
+                                ? "border-primary bg-primary text-primary-foreground"
+                                : "border-muted-foreground/50 bg-background/60"
+                            )}
+                          >
+                            {item.checked ? (
+                              <Check className="size-3" strokeWidth={2.75} />
+                            ) : null}
+                          </span>
+                          <span className="sr-only">
+                            {item.checked ? "انجام‌شده:" : "انجام‌نشده:"}
+                          </span>
+                          <span
+                            className={cn(
+                              "min-w-0 flex-1",
+                              item.checked &&
+                                "text-muted-foreground line-through"
+                            )}
+                          >
+                            {renderInline(
+                              item.text,
+                              `ul-${blockIndex}-${itemIndex}`
+                            )}
+                            {isLastItem ? cursor : null}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          {renderInline(
+                            item.text,
+                            `ul-${blockIndex}-${itemIndex}`
+                          )}
+                          {isLastItem ? cursor : null}
+                        </>
+                      )}
+                    </li>
+                  )
+                })}
               </ul>
             )
+          }
           case "ol":
             return (
               <ol
                 key={blockIndex}
-                className="flex list-decimal flex-col gap-1 ps-5 marker:text-muted-foreground"
+                start={
+                  block.start && block.start !== 1 ? block.start : undefined
+                }
+                className="flex list-[persian] flex-col gap-1 ps-6 marker:text-muted-foreground"
               >
                 {block.items.map((item, itemIndex) => (
                   <li

@@ -551,7 +551,11 @@ function renderList(
         `<w:spacing w:before="0" w:after="${isLast ? 110 : 55}" w:line="330" w:lineRule="auto"/>` +
         '<w:jc w:val="start"/>' +
         "</w:pPr>"
-      const runs = renderInline(item.text, { size: 19, color: COLOR_TEXT }, ctx)
+      const text =
+        item.checked === undefined
+          ? item.text
+          : `${item.checked ? "☑" : "☐"} ${item.text}`
+      const runs = renderInline(text, { size: 19, color: COLOR_TEXT }, ctx)
       return `<w:p>${pPr}${runs}</w:p>`
     })
     .join("")
