@@ -173,8 +173,11 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
       <SidebarHeader>
         {/* Desktop: full brand lockup with subtitle. Hidden on mobile. */}
         <div className="hidden items-center gap-2.5 px-0 py-1 transition-[gap] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] group-data-[collapsible=icon]:gap-0 motion-reduce:transition-none md:flex">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-linear-to-br from-primary via-primary to-primary/65 text-lg font-black text-primary-foreground shadow-sm ring-1 ring-foreground/10">
-            چ
+          <span
+            aria-hidden="true"
+            className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-linear-to-br from-primary via-primary to-primary/65 text-primary-foreground shadow-sm ring-1 ring-foreground/10"
+          >
+            <span className="size-6.5 bg-current mask-[url('/icons/chaharsooq.svg')] mask-contain mask-center mask-no-repeat" />
           </span>
           <span className="sidebar-collapse-label flex min-w-0 flex-col gap-0.5">
             <span className="text-[15px] leading-5 font-extrabold tracking-tight">
@@ -197,9 +200,9 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
           >
             <span
               aria-hidden="true"
-              className="flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground text-sm font-bold text-background"
+              className="flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground text-background"
             >
-              چ
+              <span className="size-5.5 bg-current mask-[url('/icons/chaharsooq.svg')] mask-contain mask-center mask-no-repeat" />
             </span>
             <span className="truncate text-[15px] leading-5 font-semibold tracking-tight">
               چهارسوق

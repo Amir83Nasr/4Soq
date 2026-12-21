@@ -11,6 +11,10 @@ import { iranYekanX } from "./fonts"
 export const metadata: Metadata = {
   title: "چهارسوق | پنل مدیریت",
   description: "پنل مدیریت فروشگاه چهارسوق",
+  icons: {
+    icon: [{ url: "/icons/chaharsooq.svg", type: "image/svg+xml" }],
+    shortcut: "/icons/chaharsooq.svg",
+  },
 }
 
 export const viewport: Viewport = {
