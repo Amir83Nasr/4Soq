@@ -2,13 +2,20 @@
 
 import { useSyncExternalStore } from "react"
 
-import { api, GENERIC_ERROR_MESSAGE, type AssistantChatMessage } from "./api"
+import {
+  api,
+  GENERIC_ERROR_MESSAGE,
+  type AssistantChatMessage,
+  type AssistantConversation,
+  type AssistantSavedMessageInput,
+} from "./api"
 
 export type AssistantChatItem = {
   id: string
   role: "user" | "assistant"
   content: string
   status?: "streaming" | "done" | "stopped" | "error"
+  modelId?: string | null
   error?: string
 }
 
@@ -16,19 +23,26 @@ export interface AssistantChatState {
   messages: AssistantChatItem[]
   busy: boolean
   input: string
+  conversationId: number | null
+  conversationTitle: string | null
 }
 
 const INITIAL_STATE: AssistantChatState = {
   messages: [],
   busy: false,
   input: "",
+  conversationId: null,
+  conversationTitle: null,
 }
 
 const MAX_REQUEST_MESSAGES = 24
 const MAX_REQUEST_CHARS = 30_000
+const DEFAULT_TITLE = "گفتگوی ذخیره‌شده"
+const AUTO_TITLE_MAX_CHARS = 80
 
 // Module-level store: an in-flight reply and the conversation survive route
-// changes, just like the analysis task store, until «گفتگوی جدید» resets it.
+// changes, just like the analysis task store, until «گفتگوی جدید» resets it
+// or a saved conversation is loaded from history.
 let state = INITIAL_STATE
 let activeRunId = 0
 let activeController: AbortController | null = null
@@ -91,9 +105,45 @@ function toRequestMessages(
   return recent
 }
 
+export function getSavableAssistantMessages(
+  messages: AssistantChatItem[]
+): AssistantSavedMessageInput[] {
+  const savable: AssistantSavedMessageInput[] = []
+  for (const message of messages) {
+    const content = message.content.trim()
+    if (!content) continue
+    if (message.role === "user") {
+      savable.push({ role: "user", content, status: "done" })
+      continue
+    }
+    if (message.status === "error" || message.status === "streaming") continue
+    savable.push({
+      role: "assistant",
+      content,
+      status: message.status === "stopped" ? "stopped" : "done",
+      model_id: message.modelId ?? null,
+    })
+  }
+  return savable
+}
+
+export function suggestAssistantConversationTitle(
+  messages: AssistantChatItem[]
+): string {
+  const firstUser = messages.find(
+    (message) => message.role === "user" && message.content.trim() !== ""
+  )
+  const source = firstUser?.content ?? messages[0]?.content ?? ""
+  const collapsed = source.replace(/\s+/g, " ").trim()
+  if (!collapsed) return DEFAULT_TITLE
+  if (collapsed.length <= AUTO_TITLE_MAX_CHARS) return collapsed
+  return `${collapsed.slice(0, AUTO_TITLE_MAX_CHARS - 1).trimEnd()}…`
+}
+
 async function runAssistantReply(
   history: AssistantChatMessage[],
-  assistantId: string
+  assistantId: string,
+  conversationId: number | null
 ) {
   const runId = ++activeRunId
   const controller = new AbortController()
@@ -117,18 +167,23 @@ async function runAssistantReply(
             ),
           })
         },
-        onDone: () => {
+        onDone: (done) => {
           if (activeRunId !== runId) return
           setState({
             messages: state.messages.map((message) =>
               message.id === assistantId
-                ? { ...message, status: "done" }
+                ? {
+                    ...message,
+                    status: "done",
+                    modelId: done.model || message.modelId || null,
+                  }
                 : message
             ),
           })
         },
       },
-      controller.signal
+      controller.signal,
+      conversationId
     )
     if (activeRunId !== runId) return
     setState({
@@ -191,6 +246,7 @@ export function sendAssistantMessage(text: string) {
   }
   const assistantId = createId()
   const history = toRequestMessages([...state.messages, userMessage])
+  const conversationId = state.conversationId
   setState({
     messages: [
       ...state.messages,
@@ -199,7 +255,7 @@ export function sendAssistantMessage(text: string) {
     ],
     input: "",
   })
-  void runAssistantReply(history, assistantId)
+  void runAssistantReply(history, assistantId, conversationId)
 }
 
 export function retryLastAssistantMessage() {
@@ -218,13 +274,14 @@ export function retryLastAssistantMessage() {
   if (!last || last.role !== "user") return
   const assistantId = createId()
   const history = toRequestMessages(base)
+  const conversationId = state.conversationId
   setState({
     messages: [
       ...base,
       { id: assistantId, role: "assistant", content: "", status: "streaming" },
     ],
   })
-  void runAssistantReply(history, assistantId)
+  void runAssistantReply(history, assistantId, conversationId)
 }
 
 export function stopAssistantGeneration() {
@@ -235,5 +292,53 @@ export function startNewAssistantChat() {
   activeRunId += 1
   activeController?.abort()
   activeController = null
-  setState({ messages: [], busy: false, input: "" })
+  setState({
+    messages: [],
+    busy: false,
+    input: "",
+    conversationId: null,
+    conversationTitle: null,
+  })
+}
+
+export function markAssistantConversationSaved(conversation: {
+  id: number
+  title: string
+}) {
+  setState({
+    conversationId: conversation.id,
+    conversationTitle: conversation.title,
+  })
+}
+
+export function loadAssistantConversation(conversation: AssistantConversation) {
+  activeRunId += 1
+  activeController?.abort()
+  activeController = null
+  setState({
+    messages: conversation.messages.map((message) => ({
+      id: createId(),
+      role: message.role,
+      content: message.content,
+      status: message.status,
+      modelId: message.model_id,
+    })),
+    busy: false,
+    input: "",
+    conversationId: conversation.id,
+    conversationTitle: conversation.title,
+  })
+}
+
+export function updateAssistantConversationTitle(
+  conversationId: number,
+  title: string
+) {
+  if (state.conversationId !== conversationId) return
+  setState({ conversationTitle: title })
+}
+
+export function detachAssistantConversation(conversationId: number) {
+  if (state.conversationId !== conversationId) return
+  setState({ conversationId: null, conversationTitle: null })
 }

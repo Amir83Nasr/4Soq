@@ -24,6 +24,9 @@ import type {
   AnalysisReport,
   ApiError,
   AssistantChatMessage,
+  AssistantConversation,
+  AssistantConversationCreate,
+  AssistantConversationItem,
   BackupRecord,
   BackupSettings,
   BackupSettingsUpdate,
@@ -366,14 +369,59 @@ export const api = {
   },
   /**
    * SSE stream of a panel-assistant reply. The backend builds the live panel
-   * context; the client sends only the conversation messages.
+   * context; the client sends only the conversation messages and an optional
+   * saved `conversation_id` to append turns to.
    */
   streamAssistantChat(
     messages: AssistantChatMessage[],
     handlers: AIStreamHandlers,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    conversationId?: number | null
   ) {
-    return streamAIRequest("/api/v1/ai/chat", { messages }, handlers, signal)
+    const body =
+      conversationId != null
+        ? { messages, conversation_id: conversationId }
+        : { messages }
+    return streamAIRequest("/api/v1/ai/chat", body, handlers, signal)
+  },
+  /** Saved assistant conversations owned by the current management account. */
+  assistantConversations(query = "") {
+    const trimmed = query.trim()
+    const suffix = trimmed
+      ? `?${new URLSearchParams({ q: trimmed }).toString()}`
+      : ""
+    return request<AssistantConversationItem[]>(
+      `/api/v1/ai/assistant/conversations${suffix}`
+    )
+  },
+  assistantConversation(conversationId: number) {
+    return request<AssistantConversation>(
+      `/api/v1/ai/assistant/conversations/${conversationId}`
+    )
+  },
+  saveAssistantConversation(payload: AssistantConversationCreate) {
+    return request<AssistantConversation>(
+      "/api/v1/ai/assistant/conversations",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    )
+  },
+  renameAssistantConversation(conversationId: number, title: string) {
+    return request<AssistantConversationItem>(
+      `/api/v1/ai/assistant/conversations/${conversationId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ title }),
+      }
+    )
+  },
+  deleteAssistantConversation(conversationId: number) {
+    return request<void>(
+      `/api/v1/ai/assistant/conversations/${conversationId}`,
+      { method: "DELETE" }
+    )
   },
   /**
    * Owner-only SSE stream of one product's analysis. The backend builds the

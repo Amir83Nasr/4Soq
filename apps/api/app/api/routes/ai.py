@@ -56,6 +56,10 @@ from app.schemas import (
     AnalysisHistoryUpdateIn,
     AnalysisReportOut,
     AssistantChatIn,
+    AssistantConversationCreateIn,
+    AssistantConversationItemOut,
+    AssistantConversationOut,
+    AssistantConversationUpdateIn,
     DashboardAnalysisIn,
     ProductAnalysisReportOut,
     ReportAnalysisIn,
@@ -69,6 +73,7 @@ from app.services import (
     AIStream,
     AnalysisHistoryService,
     AnalysisReportService,
+    AssistantConversationService,
     AssistantService,
     DashboardAnalysisService,
     ProductAnalysisProductNotFoundError,
@@ -326,12 +331,13 @@ def stream_ai_connection(
     description=(
         "Streams a Persian answer about the panel as Server-Sent Events. The "
         "request carries only the conversation messages (`user`/`assistant`, "
-        "last from the user); the backend builds a bounded panel snapshot "
-        "(dashboard activity, catalog, competitor gaps, query-matched products, "
-        "sale plans, categories, settings) and prepends it to the system prompt, "
-        "so the client cannot inject data or a system prompt. Returns `503` "
-        "before the stream when the connection is not configured. Owner and "
-        "admin only; viewers receive `403`."
+        "last from the user) and an optional `conversation_id` to continue a "
+        "saved chat owned by the caller; the backend builds a bounded panel "
+        "snapshot and prepends it to the system prompt, so the client cannot "
+        "inject data or a system prompt. Returns `503` before the stream when "
+        "the connection is not configured and `404` when `conversation_id` is "
+        "missing or belongs to another account. Owner and admin only; viewers "
+        "receive `403`."
     ),
     responses={
         200: {
@@ -339,13 +345,14 @@ def stream_ai_connection(
             "content": {"text/event-stream": {"schema": {"type": "string"}}},
         },
         403: FORBIDDEN,
+        404: NOT_FOUND,
         422: VALIDATION_ERROR,
         503: SERVICE_UNAVAILABLE,
     },
 )
 def stream_assistant_chat(
     payload: AssistantChatIn,
-    _admin: Admin = Depends(require_admin),  # noqa: B008
+    admin: Admin = Depends(require_admin),  # noqa: B008
     session: Session = Depends(get_db_readonly),  # noqa: B008
 ) -> StreamingResponse:
     ai = AIService(session)
@@ -355,6 +362,16 @@ def stream_assistant_chat(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=AI_NOT_CONFIGURED_MESSAGE,
         )
+
+    conversation_id = payload.conversation_id
+    admin_id = admin.id
+    if conversation_id is not None:
+        if not AssistantConversationService(session).exists_for_admin(conversation_id, admin_id):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="گفتگوی ذخیره‌شده‌ای با این شناسه وجود ندارد",
+            )
+
     try:
         stream = AssistantService(session).stream(
             payload.messages,
@@ -364,8 +381,33 @@ def stream_assistant_chat(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from None
+
+    on_complete: Callable[[str, str], datetime | None] | None = None
+    if conversation_id is not None:
+        latest_user_text = payload.messages[-1].content
+        with Session(get_engine()) as db:
+            AssistantConversationService(db).append_user_turn(
+                conversation_id,
+                admin_id,
+                latest_user_text,
+            )
+            db.commit()
+
+        def persist_reply(content: str, model_id: str) -> datetime | None:
+            with Session(get_engine()) as db:
+                saved_at = AssistantConversationService(db).append_assistant_reply(
+                    conversation_id,
+                    admin_id,
+                    content=content,
+                    model_id=model_id,
+                )
+                db.commit()
+                return saved_at
+
+        on_complete = persist_reply
+
     return StreamingResponse(
-        _stream_events(stream),
+        _stream_events(stream, on_complete=on_complete),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -931,4 +973,112 @@ def delete_analysis_history_entry(
     session: Session = Depends(get_db),  # noqa: B008
 ) -> None:
     AnalysisHistoryService(session).delete(entry_id)
+    session.commit()
+
+
+@router.get(
+    "/assistant/conversations",
+    response_model=list[AssistantConversationItemOut],
+    summary="List saved assistant conversations",
+    description=(
+        "Saved assistant chats owned by the current management account, newest "
+        "activity first. Supports optional title substring search via `q`."
+    ),
+    responses={403: FORBIDDEN, 422: VALIDATION_ERROR},
+)
+def list_assistant_conversations(
+    q: str = Query(default="", max_length=200),
+    admin: Admin = Depends(require_admin),  # noqa: B008
+    session: Session = Depends(get_db_readonly),  # noqa: B008
+) -> list[AssistantConversationItemOut]:
+    return AssistantConversationService(session).list(admin.id, query=q)
+
+
+@router.get(
+    "/assistant/conversations/{conversation_id}",
+    response_model=AssistantConversationOut,
+    summary="Read one saved assistant conversation",
+    description=(
+        "Full ordered messages of one saved conversation owned by the current management account."
+    ),
+    responses={403: FORBIDDEN, 404: NOT_FOUND, 422: VALIDATION_ERROR},
+)
+def get_assistant_conversation(
+    conversation_id: int,
+    admin: Admin = Depends(require_admin),  # noqa: B008
+    session: Session = Depends(get_db_readonly),  # noqa: B008
+) -> AssistantConversationOut:
+    conversation = AssistantConversationService(session).get(conversation_id, admin.id)
+    if conversation is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="گفتگوی ذخیره‌شده‌ای با این شناسه وجود ندارد",
+        )
+    return conversation
+
+
+@router.post(
+    "/assistant/conversations",
+    response_model=AssistantConversationOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Save an assistant conversation",
+    description=(
+        "Manually saves the active assistant conversation for the current "
+        "management account. An omitted title defaults to the first user message."
+    ),
+    responses={403: FORBIDDEN, 422: VALIDATION_ERROR},
+)
+def create_assistant_conversation(
+    payload: AssistantConversationCreateIn,
+    admin: Admin = Depends(require_admin),  # noqa: B008
+    session: Session = Depends(get_db),  # noqa: B008
+) -> AssistantConversationOut:
+    saved = AssistantConversationService(session).create(admin.id, payload)
+    session.commit()
+    return saved
+
+
+@router.patch(
+    "/assistant/conversations/{conversation_id}",
+    response_model=AssistantConversationItemOut,
+    summary="Rename a saved assistant conversation",
+    description=(
+        "Updates the title of one saved conversation owned by the current management account."
+    ),
+    responses={403: FORBIDDEN, 404: NOT_FOUND, 422: VALIDATION_ERROR},
+)
+def rename_assistant_conversation(
+    conversation_id: int,
+    payload: AssistantConversationUpdateIn,
+    admin: Admin = Depends(require_admin),  # noqa: B008
+    session: Session = Depends(get_db),  # noqa: B008
+) -> AssistantConversationItemOut:
+    updated = AssistantConversationService(session).rename(conversation_id, admin.id, payload)
+    if updated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="گفتگوی ذخیره‌شده‌ای با این شناسه وجود ندارد",
+        )
+    session.commit()
+    return updated
+
+
+@router.delete(
+    "/assistant/conversations/{conversation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+    summary="Delete a saved assistant conversation",
+    description=(
+        "Removes one saved conversation owned by the current management account. "
+        "Idempotent: missing or foreign ids return `204` without affecting other "
+        "accounts."
+    ),
+    responses={403: FORBIDDEN, 422: VALIDATION_ERROR},
+)
+def delete_assistant_conversation(
+    conversation_id: int,
+    admin: Admin = Depends(require_admin),  # noqa: B008
+    session: Session = Depends(get_db),  # noqa: B008
+) -> None:
+    AssistantConversationService(session).delete(conversation_id, admin.id)
     session.commit()

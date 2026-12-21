@@ -325,6 +325,42 @@ export interface AssistantChatMessage {
   content: string
 }
 
+export type AssistantSavedMessageStatus = "done" | "stopped"
+
+export interface AssistantSavedMessageInput {
+  role: "user" | "assistant"
+  content: string
+  status?: AssistantSavedMessageStatus
+  model_id?: string | null
+}
+
+export interface AssistantConversationCreate {
+  title?: string
+  messages: AssistantSavedMessageInput[]
+}
+
+export interface AssistantConversationItem {
+  id: number
+  title: string
+  model_id: string | null
+  message_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface AssistantMessage {
+  id: number
+  role: "user" | "assistant"
+  content: string
+  status: AssistantSavedMessageStatus
+  model_id: string | null
+  created_at: string
+}
+
+export interface AssistantConversation extends AssistantConversationItem {
+  messages: AssistantMessage[]
+}
+
 /** Last complete AI report saved for one product. */
 export interface ProductAnalysisReport {
   product_id: number

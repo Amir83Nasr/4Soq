@@ -99,6 +99,8 @@ DUMP_EXCLUDED_TABLE_DATA: tuple[str, ...] = (
     "backup_records",
     "backup_state",
     "admin_sessions",
+    "assistant_messages",
+    "assistant_conversations",
     "alembic_version",
 )
 STALE_GRACE_SECONDS = 600

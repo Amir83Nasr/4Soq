@@ -2,6 +2,7 @@
 
 from app.models.ai import AIConfig
 from app.models.analysis import AnalysisHistory, AnalysisReport, ProductAnalysisReport
+from app.models.assistant import AssistantConversation, AssistantMessage
 from app.models.auth import Admin
 from app.models.backup import BackupRecord, BackupState
 from app.models.catalog import Category, Product, SaleType
@@ -29,6 +30,8 @@ __all__ = [
     "AIConfig",
     "AnalysisHistory",
     "AnalysisReport",
+    "AssistantConversation",
+    "AssistantMessage",
     "ProductAnalysisReport",
     "Admin",
     "AdminSession",

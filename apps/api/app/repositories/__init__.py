@@ -6,6 +6,7 @@ from app.repositories.analysis import (
     AnalysisReportRepository,
     ProductAnalysisReportRepository,
 )
+from app.repositories.assistant import AssistantConversationRepository
 from app.repositories.auth import AdminRepository, AdminSessionRepository
 from app.repositories.backups import BackupRepository
 from app.repositories.catalog import CategoryRepository, SaleTypeRepository
@@ -36,6 +37,7 @@ __all__ = [
     "AIConfigRepository",
     "AnalysisHistoryRepository",
     "AnalysisReportRepository",
+    "AssistantConversationRepository",
     "ProductAnalysisReportRepository",
     "AdminRepository",
     "AdminSessionRepository",

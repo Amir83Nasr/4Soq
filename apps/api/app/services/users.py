@@ -8,7 +8,11 @@ from sqlalchemy.orm import Session
 from app.core.security import hash_password
 from app.models import Admin
 from app.models.auth import ROLE_ADMIN, ROLE_OWNER, ROLE_VIEWER
-from app.repositories import AdminRepository, AdminSessionRepository
+from app.repositories import (
+    AdminRepository,
+    AdminSessionRepository,
+    AssistantConversationRepository,
+)
 from app.schemas import UserCreateIn
 
 
@@ -41,6 +45,7 @@ class UserService:
         self._session = session
         self._admins = AdminRepository(session)
         self._sessions = AdminSessionRepository(session)
+        self._conversations = AssistantConversationRepository(session)
 
     def list(self, *, actor: Admin) -> list[Admin]:
         """Owner sees every account; an admin sees viewers plus themselves."""
@@ -89,4 +94,7 @@ class UserService:
         # Sessions must go first: the FK has no cascade and an orphaned
         # session would keep a deleted account usable until expiry.
         self._sessions.delete_for_admin(target.id)
+        # Also remove personal assistant chats explicitly so SQLite tests and
+        # environments without FK cascades leave no orphaned conversations.
+        self._conversations.delete_all_for_admin(target.id)
         self._admins.delete(target)

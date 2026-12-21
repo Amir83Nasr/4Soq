@@ -1,14 +1,17 @@
 "use client"
 
-import type { FormEvent, KeyboardEvent } from "react"
+import { useState, type FormEvent, type KeyboardEvent } from "react"
 import {
   ArrowUp,
   BellRing,
+  BookmarkCheck,
   CreditCard,
+  History,
   MessageSquarePlus,
   PackageSearch,
   PieChart,
   RotateCcw,
+  Save,
   Scale,
   SlidersHorizontal,
   Sparkles,
@@ -19,6 +22,7 @@ import {
 } from "lucide-react"
 
 import { PageHeader } from "@workspace/ui/layout/page-header"
+import { Badge } from "@workspace/ui/primitives/badge"
 import { Bubble, BubbleContent } from "@workspace/ui/primitives/bubble"
 import { Button } from "@workspace/ui/primitives/button"
 import {
@@ -46,40 +50,48 @@ import { AnalysisMarkdown } from "@/components/ai/analysis-markdown"
 import { CopyButton } from "@/components/copy-button"
 import { GENERIC_ERROR_MESSAGE } from "@/lib/api"
 import {
+  detachAssistantConversation,
+  getSavableAssistantMessages,
+  loadAssistantConversation,
+  markAssistantConversationSaved,
   retryLastAssistantMessage,
   sendAssistantMessage,
   setAssistantChatInput,
   startNewAssistantChat,
   stopAssistantGeneration,
+  updateAssistantConversationTitle,
   useAssistantChat,
 } from "@/lib/assistant-chat-store"
+
+import { AssistantHistorySheet } from "./assistant-history-sheet"
+import { AssistantSaveDialog } from "./assistant-save-dialog"
 
 const MAX_INPUT_CHARS = 8_000
 
 const SUGGESTIONS: { icon: LucideIcon; prompt: string }[] = [
   {
     icon: TrendingUp,
-    prompt: "خلاصه فروش، خرید و جریان نقدی ۳۰ روز اخیر",
+    prompt: "پرفروش‌ترین کالاهای ۳۰ روز گذشته کدام‌ها بوده‌اند؟",
   },
   {
     icon: PackageSearch,
-    prompt: "فهرست کالاهای رو به اتمام و ناموجود",
+    prompt: "کدام کالاها در حال حاضر موجودی کمی دارند یا ناموجودند؟",
+  },
+  {
+    icon: Warehouse,
+    prompt: "کدام کالاها موجودی بالایی دارند ولی فروش مناسبی نداشته‌اند؟",
+  },
+  {
+    icon: BellRing,
+    prompt: "کدام کالاها برای خرید مجدد در اولویت هستند؟",
+  },
+  {
+    icon: PieChart,
+    prompt: "وضعیت خرید و فروش دسته‌بندی‌ها را با دوره قبل مقایسه کن.",
   },
   {
     icon: Scale,
     prompt: "بیشترین اختلاف قیمت با رقبا در کدام کالاهاست؟",
-  },
-  {
-    icon: Warehouse,
-    prompt: "ارزش موجودی و سهم بخش‌های انبار چقدر است؟",
-  },
-  {
-    icon: PieChart,
-    prompt: "سهم فروش بخش‌ها و روند فروش ۳۰ روز اخیر",
-  },
-  {
-    icon: BellRing,
-    prompt: "پوشش قیمت رقبا و هشدارهای قیمتی چقدر است؟",
   },
   {
     icon: CreditCard,
@@ -87,12 +99,15 @@ const SUGGESTIONS: { icon: LucideIcon; prompt: string }[] = [
   },
   {
     icon: SlidersHorizontal,
-    prompt: "آستانه موجودی و درصد هشدار قیمت چقدر است؟",
+    prompt: "وضعیت همگام‌سازی و تنظیمات فعلی پنل چیست؟",
   },
 ]
 
 export function AssistantChat() {
-  const { messages, busy, input } = useAssistantChat()
+  const { messages, busy, input, conversationId, conversationTitle } =
+    useAssistantChat()
+  const [saveOpen, setSaveOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -111,6 +126,10 @@ export function AssistantChat() {
   }
 
   const hasMessages = messages.length > 0
+  const isSaved = conversationId !== null
+  const canSave =
+    !busy && !isSaved && getSavableAssistantMessages(messages).length > 0
+  const hasUnsavedMessages = hasMessages && !isSaved
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
@@ -118,23 +137,73 @@ export function AssistantChat() {
         title="دستیار هوشمند"
         subtitle="پرسش و پاسخ درباره داده‌های زنده پنل"
         actions={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={startNewAssistantChat}
-            disabled={!hasMessages && !busy}
-            aria-label="گفتگوی جدید"
-          >
-            <MessageSquarePlus className="size-4" aria-hidden="true" />
-            گفتگوی جدید
-          </Button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {!isSaved ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setSaveOpen(true)}
+                disabled={!canSave}
+                aria-label="ذخیره گفتگو"
+              >
+                <Save className="size-4" aria-hidden="true" />
+                ذخیره گفتگو
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setHistoryOpen(true)}
+              aria-label="تاریخچه گفتگوها"
+            >
+              <History className="size-4" aria-hidden="true" />
+              تاریخچه
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={startNewAssistantChat}
+              disabled={!hasMessages && !busy && !isSaved}
+              aria-label="گفتگوی جدید"
+            >
+              <MessageSquarePlus className="size-4" aria-hidden="true" />
+              گفتگوی جدید
+            </Button>
+          </div>
         }
       />
       <div
         aria-busy={busy}
         className="flex min-h-[24rem] min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border bg-card shadow-sm ring-1 ring-foreground/10 md:min-h-0"
       >
+        {isSaved && conversationTitle ? (
+          <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/30 px-4 py-2 text-xs">
+            <div className="flex min-w-0 items-center gap-2">
+              <Badge
+                variant="secondary"
+                className="shrink-0 gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium"
+              >
+                <BookmarkCheck className="size-3" aria-hidden="true" />
+                ذخیره‌شده
+              </Badge>
+              <span className="truncate font-medium text-foreground">
+                {conversationTitle}
+              </span>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 shrink-0 rounded-lg px-2 text-[11px] text-muted-foreground hover:text-foreground"
+              onClick={() => setHistoryOpen(true)}
+            >
+              تغییر نام یا مدیریت
+            </Button>
+          </div>
+        ) : null}
         {hasMessages ? (
           <MessageScrollerProvider autoScroll defaultScrollPosition="end">
             <MessageScroller className="min-h-0 flex-1">
@@ -261,7 +330,7 @@ export function AssistantChat() {
                   <span className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary transition-colors group-hover/suggestion:bg-primary/15 sm:size-7">
                     <suggestion.icon className="size-3.5" aria-hidden="true" />
                   </span>
-                  <span className="min-w-0 flex-1 whitespace-nowrap">
+                  <span className="min-w-0 flex-1 text-start">
                     {suggestion.prompt}
                   </span>
                 </Button>
@@ -272,20 +341,32 @@ export function AssistantChat() {
         <div className="border-t border-border/70 bg-card/80 p-3">
           <form
             onSubmit={handleSubmit}
-            className="mx-auto flex w-full max-w-3xl flex-col gap-2"
+            className="mx-auto flex w-full max-w-4xl flex-col gap-2"
           >
-            <InputGroup className="rounded-2xl border-input bg-background shadow-xs">
-              <InputGroupTextarea
-                value={input}
-                onChange={(event) => setAssistantChatInput(event.target.value)}
-                onKeyDown={handleKeyDown}
-                rows={1}
-                maxLength={MAX_INPUT_CHARS}
-                placeholder="پیام خود را بنویسید…"
-                aria-label="متن پیام"
-                className="max-h-44 min-h-11 px-4 py-2.5 leading-6"
-              />
-              <InputGroupAddon align="inline-end" className="pe-2.5">
+            <InputGroup className="h-auto rounded-2xl border-input bg-background shadow-xs">
+              {/* dir="ltr" on the scroll container keeps the scrollbar on the right in RTL while the textarea restores dir="rtl" for Persian text. */}
+              <div
+                dir="ltr"
+                className="my-2 me-1 max-h-56 min-w-0 flex-1 [scrollbar-width:thin] overflow-y-auto md:max-h-72"
+              >
+                <InputGroupTextarea
+                  dir="rtl"
+                  value={input}
+                  onChange={(event) =>
+                    setAssistantChatInput(event.target.value)
+                  }
+                  onKeyDown={handleKeyDown}
+                  rows={1}
+                  maxLength={MAX_INPUT_CHARS}
+                  placeholder="پیام خود را بنویسید…"
+                  aria-label="متن پیام"
+                  className="min-h-7 w-full px-4 py-0.5 leading-6"
+                />
+              </div>
+              <InputGroupAddon
+                align="inline-end"
+                className="self-end py-1.5 pe-2.5"
+              >
                 {busy ? (
                   <InputGroupButton
                     type="button"
@@ -317,12 +398,35 @@ export function AssistantChat() {
               </InputGroupAddon>
             </InputGroup>
             <p className="text-center text-[11px] leading-5 text-muted-foreground">
-              پاسخ‌ها بر اساس داده‌های لحظه‌ای پنل ساخته می‌شوند؛ برای خط جدید
-              Shift+Enter را بزنید.
+              {isSaved
+                ? "این گفتگو ذخیره شده است؛ پیام‌های بعدی به‌صورت خودکار به آن اضافه می‌شوند."
+                : "پاسخ‌ها بر اساس داده‌های لحظه‌ای پنل ساخته می‌شوند؛ برای خط جدید Shift+Enter را بزنید."}
             </p>
           </form>
         </div>
       </div>
+
+      <AssistantSaveDialog
+        open={saveOpen}
+        onOpenChange={setSaveOpen}
+        messages={messages}
+        onSaved={(conversation) =>
+          markAssistantConversationSaved({
+            id: conversation.id,
+            title: conversation.title,
+          })
+        }
+      />
+
+      <AssistantHistorySheet
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        activeConversationId={conversationId}
+        hasUnsavedMessages={hasUnsavedMessages}
+        onSelectConversation={loadAssistantConversation}
+        onRenamed={updateAssistantConversationTitle}
+        onDeleted={detachAssistantConversation}
+      />
     </div>
   )
 }
