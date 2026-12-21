@@ -32,6 +32,7 @@ from app.repositories import AIConfigRepository
 from app.services.analysis_prompts import (
     ASSISTANT_SYSTEM_PROMPT,
     DASHBOARD_SYSTEM_PROMPT,
+    LEGACY_ASSISTANT_SYSTEM_PROMPTS,
     LEGACY_DASHBOARD_SYSTEM_PROMPTS,
     LEGACY_PURCHASE_REPORT_SYSTEM_PROMPTS,
     LEGACY_REPORT_SYSTEM_PROMPTS,
@@ -158,6 +159,7 @@ class AIService:
             assistant_system_prompt=_custom_instructions(
                 row.assistant_system_prompt if row is not None else "",
                 ASSISTANT_SYSTEM_PROMPT,
+                *LEGACY_ASSISTANT_SYSTEM_PROMPTS,
             ),
         )
 

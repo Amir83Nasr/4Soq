@@ -7,13 +7,25 @@ from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 
-from sqlalchemy import ColumnElement, and_, case, exists, false, func, not_, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    and_,
+    case,
+    exists,
+    false,
+    func,
+    literal,
+    not_,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.sql import Select
 from sqlalchemy.sql.elements import Case
 
 from app.core.top_groups import DIGITAL_MAIN_GROUP_IDS, DIGITAL_NAME_PATTERNS
-from app.models import CompetitorListing, Product
+from app.models import Category, CompetitorListing, Product
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import CursorResult
@@ -341,8 +353,9 @@ class ProductRepository:
     def search_active_terms(self, terms: Sequence[str], *, limit: int) -> list[Product]:
         """Active products matching any search term, best matches first.
 
-        Each term is matched case-insensitively against the name and SKU.
-        Products matching more terms rank first, then alphabetically.
+        Each term is matched case-insensitively against the name, SKU, main
+        group, sub group, and category name. Products matching more distinct
+        terms rank first, then alphabetically.
         """
         cleaned = [term.strip() for term in terms if term.strip()][:8]
         if not cleaned:
@@ -351,15 +364,46 @@ class ProductRepository:
             or_(
                 Product.name.ilike(f"%{term}%"),
                 Product.sku.ilike(f"%{term}%"),
+                Product.main_group_name.ilike(f"%{term}%"),
+                Product.sub_group_name.ilike(f"%{term}%"),
+                Category.name.ilike(f"%{term}%"),
             )
             for term in cleaned
         ]
-        match_score = case(*[(clause, 1) for clause in clauses], else_=0)
+        match_score = literal(0)
+        for clause in clauses:
+            match_score = match_score + case((clause, 1), else_=0)
+        stmt = (
+            select(Product)
+            .outerjoin(Category, Product.category_id == Category.id)
+            .options(joinedload(Product.category))
+            .where(Product.is_active.is_(True), or_(*clauses))
+            .order_by(match_score.desc(), Product.name.asc(), Product.id.asc())
+            .limit(max(limit, 1))
+        )
+        return list(self._session.execute(stmt).unique().scalars().all())
+
+    def list_active_by_scope(
+        self,
+        *,
+        group_names: Sequence[str] = (),
+        category_ids: Sequence[int] = (),
+        limit: int = 500,
+    ) -> list[Product]:
+        """Active products belonging to any matched main group or category."""
+        clauses: list[ColumnElement[bool]] = []
+        cleaned_groups = [name.strip() for name in group_names if name.strip()]
+        if cleaned_groups:
+            clauses.append(Product.main_group_name.in_(cleaned_groups))
+        if category_ids:
+            clauses.append(Product.category_id.in_(category_ids))
+        if not clauses:
+            return []
         stmt = (
             select(Product)
             .options(joinedload(Product.category))
             .where(Product.is_active.is_(True), or_(*clauses))
-            .order_by(match_score.desc(), Product.name.asc(), Product.id.asc())
+            .order_by(Product.main_group_name.asc(), Product.name.asc(), Product.id.asc())
             .limit(max(limit, 1))
         )
         return list(self._session.execute(stmt).unique().scalars().all())

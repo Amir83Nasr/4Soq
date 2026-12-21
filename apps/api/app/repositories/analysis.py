@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, defer
 
 from app.models.analysis import AnalysisHistory, AnalysisReport, ProductAnalysisReport
@@ -49,6 +49,13 @@ class ProductAnalysisReportRepository:
         self._session.flush()
         return True
 
+    def count(self) -> int:
+        return int(
+            self._session.execute(
+                select(func.count()).select_from(ProductAnalysisReport)
+            ).scalar_one()
+        )
+
 
 class AnalysisReportRepository:
     def __init__(self, session: Session) -> None:
@@ -90,6 +97,17 @@ class AnalysisReportRepository:
             row.generated_at = generated_at
         self._session.flush()
         return row
+
+    def list_latest_summaries(self, *, limit: int = 10) -> list[AnalysisReport]:
+        """Most recent saved analysis metadata per context (content deferred)."""
+        return list(
+            self._session.execute(
+                select(AnalysisReport)
+                .options(defer(AnalysisReport.content))
+                .order_by(AnalysisReport.generated_at.desc())
+                .limit(max(limit, 1))
+            ).scalars()
+        )
 
 
 class AnalysisHistoryRepository:
@@ -150,3 +168,11 @@ class AnalysisHistoryRepository:
         self._session.delete(row)
         self._session.flush()
         return True
+
+    def count_by_scope(self) -> dict[str, int]:
+        rows = self._session.execute(
+            select(AnalysisHistory.scope, func.count())
+            .select_from(AnalysisHistory)
+            .group_by(AnalysisHistory.scope)
+        ).all()
+        return {str(scope): int(count) for scope, count in rows}
