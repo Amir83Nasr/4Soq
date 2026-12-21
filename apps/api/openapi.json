@@ -344,7 +344,7 @@
           "AI"
         ],
         "summary": "Chat with the panel assistant",
-        "description": "Streams a Persian answer about the panel as Server-Sent Events. The request carries only the conversation messages (`user`/`assistant`, last from the user); the backend builds a bounded panel snapshot (dashboard activity, catalog, competitor gaps, query-matched products, sale plans, categories, settings) and prepends it to the system prompt, so the client cannot inject data or a system prompt. Returns `503` before the stream when the connection is not configured. Owner and admin only; viewers receive `403`.",
+        "description": "Streams a Persian answer about the panel as Server-Sent Events. The request carries only the conversation messages (`user`/`assistant`, last from the user) and an optional `conversation_id` to continue a saved chat owned by the caller; the backend builds a bounded panel snapshot and prepends it to the system prompt, so the client cannot inject data or a system prompt. Returns `503` before the stream when the connection is not configured and `404` when `conversation_id` is missing or belongs to another account. Owner and admin only; viewers receive `403`.",
         "operationId": "stream_assistant_chat",
         "requestBody": {
           "content": {
@@ -379,6 +379,16 @@
           },
           "403": {
             "description": "Signed in, but the account role is not allowed to perform this action (`forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested resource does not exist (`not_found`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1655,6 +1665,368 @@
             "schema": {
               "type": "integer",
               "title": "Entry Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session cookie (`unauthorized`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the account role is not allowed to perform this action (`forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/assistant/conversations": {
+      "get": {
+        "tags": [
+          "AI"
+        ],
+        "summary": "List saved assistant conversations",
+        "description": "Saved assistant chats owned by the current management account, newest activity first. Supports optional title substring search via `q`.",
+        "operationId": "list_assistant_conversations",
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AssistantConversationItemOut"
+                  },
+                  "title": "Response List Assistant Conversations"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session cookie (`unauthorized`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the account role is not allowed to perform this action (`forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "AI"
+        ],
+        "summary": "Save an assistant conversation",
+        "description": "Manually saves the active assistant conversation for the current management account. An omitted title defaults to the first user message.",
+        "operationId": "create_assistant_conversation",
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantConversationCreateIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantConversationOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session cookie (`unauthorized`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the account role is not allowed to perform this action (`forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/assistant/conversations/{conversation_id}": {
+      "get": {
+        "tags": [
+          "AI"
+        ],
+        "summary": "Read one saved assistant conversation",
+        "description": "Full ordered messages of one saved conversation owned by the current management account.",
+        "operationId": "get_assistant_conversation",
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantConversationOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session cookie (`unauthorized`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the account role is not allowed to perform this action (`forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested resource does not exist (`not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "AI"
+        ],
+        "summary": "Rename a saved assistant conversation",
+        "description": "Updates the title of one saved conversation owned by the current management account.",
+        "operationId": "rename_assistant_conversation",
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantConversationUpdateIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantConversationItemOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session cookie (`unauthorized`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the account role is not allowed to perform this action (`forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested resource does not exist (`not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "AI"
+        ],
+        "summary": "Delete a saved assistant conversation",
+        "description": "Removes one saved conversation owned by the current management account. Idempotent: missing or foreign ids return `204` without affecting other accounts.",
+        "operationId": "delete_assistant_conversation",
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Conversation Id"
             }
           }
         ],
@@ -5448,6 +5820,16 @@
               }
             }
           },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "503": {
             "description": "The requested integration is not configured or temporarily unavailable.",
             "content": {
@@ -5651,6 +6033,127 @@
           },
           "409": {
             "description": "The request conflicts with the current state (`conflict`, or `category_in_use` for categories).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/integrations/parsina/history/status": {
+      "get": {
+        "tags": [
+          "Integrations"
+        ],
+        "summary": "Parsina history sync status",
+        "description": "Status of persisted invoice, warehouse-document (returns), and daily stock-snapshot mirroring.",
+        "operationId": "parsina_history_status",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParsinaHistorySyncStatusOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session cookie (`unauthorized`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/integrations/parsina/history/sync": {
+      "post": {
+        "tags": [
+          "Integrations"
+        ],
+        "summary": "Start Parsina history sync",
+        "description": "Mirrors Parsina sales/purchase invoices, warehouse receipts/drafts (including returns), and today's stock snapshot in the background.",
+        "operationId": "parsina_history_sync",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ParsinaHistorySyncIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParsinaHistorySyncRunOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session cookie (`unauthorized`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state (`conflict`, or `category_in_use` for categories).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed (`validation_error`); `details` maps field paths to Persian messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The requested integration is not configured or temporarily unavailable.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6460,6 +6963,19 @@
             "minItems": 1,
             "title": "Messages",
             "description": "Conversation messages, oldest first; the last message must be from the user."
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id",
+            "description": "Optional saved conversation owned by the caller. When provided, the new user turn and completed assistant reply are appended to it."
           }
         },
         "additionalProperties": false,
@@ -6497,6 +7013,273 @@
         ],
         "title": "AssistantChatMessageIn",
         "description": "One message of the panel assistant conversation."
+      },
+      "AssistantConversationCreateIn": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title",
+            "description": "Optional user-chosen title; derived from the first user message when omitted."
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/AssistantSavedMessageIn"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Messages",
+            "description": "Ordered messages to persist (oldest first)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "messages"
+        ],
+        "title": "AssistantConversationCreateIn",
+        "description": "Manually save the active assistant conversation under an optional title."
+      },
+      "AssistantConversationItemOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "message_count": {
+            "type": "integer",
+            "title": "Message Count"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "UTC timestamp the conversation was saved."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "UTC timestamp of the latest update."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "model_id",
+          "message_count",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AssistantConversationItemOut",
+        "description": "Saved conversation metadata without message bodies."
+      },
+      "AssistantConversationOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "message_count": {
+            "type": "integer",
+            "title": "Message Count"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "UTC timestamp the conversation was saved."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "UTC timestamp of the latest update."
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/AssistantMessageOut"
+            },
+            "type": "array",
+            "title": "Messages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "model_id",
+          "message_count",
+          "created_at",
+          "updated_at",
+          "messages"
+        ],
+        "title": "AssistantConversationOut",
+        "description": "One saved assistant conversation with its full ordered messages."
+      },
+      "AssistantConversationUpdateIn": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "description": "New title for the saved conversation."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "AssistantConversationUpdateIn",
+        "description": "Rename one saved assistant conversation."
+      },
+      "AssistantMessageOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "stopped"
+            ],
+            "title": "Status"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "UTC timestamp the message was saved."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "role",
+          "content",
+          "status",
+          "model_id",
+          "created_at"
+        ],
+        "title": "AssistantMessageOut",
+        "description": "One saved assistant conversation message."
+      },
+      "AssistantSavedMessageIn": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "description": "`user` or `assistant`."
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 50000,
+            "minLength": 1,
+            "title": "Content",
+            "description": "Message text."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "stopped"
+            ],
+            "title": "Status",
+            "description": "`done` or `stopped`.",
+            "default": "done"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id",
+            "description": "Model id recorded for assistant messages, if known."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "AssistantSavedMessageIn",
+        "description": "One completed or stopped message persisted into a saved conversation."
       },
       "BackupOut": {
         "properties": {
@@ -8526,6 +9309,167 @@
         "type": "object",
         "title": "ParsinaConnectionOut",
         "description": "Current Parsina connection as visible to the super admin.\n\nThe password is never returned; `password_set` indicates whether one is\nstored (in the database or provided via env/secrets)."
+      },
+      "ParsinaHistorySyncIn": {
+        "properties": {
+          "lookback_days": {
+            "type": "integer",
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Lookback Days",
+            "default": 120
+          },
+          "force_details": {
+            "type": "boolean",
+            "title": "Force Details",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "ParsinaHistorySyncIn",
+        "description": "Trigger payload for mirroring Parsina invoices, warehouse docs, and snapshots."
+      },
+      "ParsinaHistorySyncRunOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": "running"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "ParsinaHistorySyncRunOut"
+      },
+      "ParsinaHistorySyncStatusOut": {
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "title": "Configured"
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "running_since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Since"
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_sale_invoices": {
+            "type": "integer",
+            "title": "Last Sale Invoices",
+            "default": 0
+          },
+          "last_purchase_invoices": {
+            "type": "integer",
+            "title": "Last Purchase Invoices",
+            "default": 0
+          },
+          "last_warehouse_docs": {
+            "type": "integer",
+            "title": "Last Warehouse Docs",
+            "default": 0
+          },
+          "last_snapshots": {
+            "type": "integer",
+            "title": "Last Snapshots",
+            "default": 0
+          },
+          "synced_from_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced From Date"
+          },
+          "synced_to_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced To Date"
+          },
+          "stock_snapshot_days": {
+            "type": "integer",
+            "title": "Stock Snapshot Days",
+            "default": 0
+          },
+          "stored_sale_invoices": {
+            "type": "integer",
+            "title": "Stored Sale Invoices",
+            "default": 0
+          },
+          "stored_purchase_invoices": {
+            "type": "integer",
+            "title": "Stored Purchase Invoices",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "configured",
+          "running"
+        ],
+        "title": "ParsinaHistorySyncStatusOut"
       },
       "PricingMode": {
         "type": "string",
