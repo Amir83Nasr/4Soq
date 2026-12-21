@@ -24,6 +24,8 @@ from app.api.openapi import (
 from app.core.database import get_engine
 from app.models import Admin, ParsinaSyncState
 from app.models.competitor import CompetitorSyncState
+from app.models.parsina_history import ParsinaHistorySyncState
+from app.repositories import ParsinaHistoryRepository
 from app.schemas import (
     ParsinaConnectionIn,
     ParsinaConnectionOut,
@@ -32,6 +34,11 @@ from app.schemas import (
     SyncStatusOut,
 )
 from app.schemas.competitor import CompetitorSyncRunOut, CompetitorSyncStatusOut
+from app.schemas.parsina import (
+    ParsinaHistorySyncIn,
+    ParsinaHistorySyncRunOut,
+    ParsinaHistorySyncStatusOut,
+)
 from app.services import SettingsService
 from app.services.cardex import (
     CardexProductNotFoundError,
@@ -44,6 +51,11 @@ from app.services.parsina_connection import (
     get_parsina_connection_view,
     update_parsina_connection,
 )
+from app.services.parsina_history import (
+    HistorySyncBusyError,
+    HistorySyncNotConfiguredError,
+    ParsinaHistorySyncService,
+)
 from app.services.sync import (
     ProductSyncService,
     SyncBusyError,
@@ -54,7 +66,9 @@ router = APIRouter(tags=["Integrations"], responses={401: UNAUTHORIZED})
 log = logging.getLogger("charsooq.integrations")
 
 
-def _is_running(state: ParsinaSyncState | CompetitorSyncState, *, now: datetime) -> bool:
+def _is_running(
+    state: ParsinaSyncState | CompetitorSyncState | ParsinaHistorySyncState, *, now: datetime
+) -> bool:
     if state.lock_until is None:
         return False
     lock_until = (
@@ -208,7 +222,7 @@ def update_parsina_connection_view(
         "status endpoint for progress. A run already holding the lock returns "
         "`409`; an unconfigured source returns `503`."
     ),
-    responses={409: CONFLICT, 503: SERVICE_UNAVAILABLE},
+    responses={409: CONFLICT, 422: VALIDATION_ERROR, 503: SERVICE_UNAVAILABLE},
 )
 def parsina_sync(
     _admin: Admin = Depends(require_admin),  # noqa: B008
@@ -324,6 +338,89 @@ def competitors_sync(
         daemon=True,
     ).start()
     return CompetitorSyncRunOut(status="running", message="به‌روزرسانی قیمت رقبا آغاز شد")
+
+
+def _run_history_manual(lookback_days: int, force_details: bool) -> None:
+    factory = sessionmaker(bind=get_engine(), autoflush=False, expire_on_commit=False)
+    with factory() as session:
+        try:
+            ParsinaHistorySyncService(session).run_acquired(
+                lookback_days=lookback_days,
+                force_details=force_details,
+            )
+        except Exception:  # noqa: BLE001 — failure is recorded in history sync state
+            log.exception("manual parsina history sync failed")
+
+
+@router.get(
+    "/integrations/parsina/history/status",
+    response_model=ParsinaHistorySyncStatusOut,
+    summary="Parsina history sync status",
+    description=(
+        "Status of persisted invoice, warehouse-document (returns), and daily "
+        "stock-snapshot mirroring."
+    ),
+)
+def parsina_history_status(
+    _user: Admin = Depends(require_user),  # noqa: B008
+    session: Session = Depends(get_db_readonly),  # noqa: B008
+) -> ParsinaHistorySyncStatusOut:
+    service = ParsinaHistorySyncService(session)
+    state = service.state()
+    repo = ParsinaHistoryRepository(session)
+    coverage = repo.invoice_coverage()
+    return ParsinaHistorySyncStatusOut(
+        configured=service.configured,
+        running=_is_running(state, now=datetime.now(UTC)),
+        running_since=state.running_since,
+        last_attempt_at=state.last_attempt_at,
+        last_success_at=state.last_success_at,
+        last_error=state.last_error,
+        last_sale_invoices=state.last_sale_invoices,
+        last_purchase_invoices=state.last_purchase_invoices,
+        last_warehouse_docs=state.last_warehouse_docs,
+        last_snapshots=state.last_snapshots,
+        synced_from_date=state.synced_from_date,
+        synced_to_date=state.synced_to_date,
+        stock_snapshot_days=repo.stock_snapshot_days(),
+        stored_sale_invoices=coverage.get("sale", {}).get("count", 0),
+        stored_purchase_invoices=coverage.get("purchase", {}).get("count", 0),
+    )
+
+
+@router.post(
+    "/integrations/parsina/history/sync",
+    response_model=ParsinaHistorySyncRunOut,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Start Parsina history sync",
+    description=(
+        "Mirrors Parsina sales/purchase invoices, warehouse receipts/drafts "
+        "(including returns), and today's stock snapshot in the background."
+    ),
+    responses={409: CONFLICT, 422: VALIDATION_ERROR, 503: SERVICE_UNAVAILABLE},
+)
+def parsina_history_sync(
+    payload: ParsinaHistorySyncIn | None = None,
+    _admin: Admin = Depends(require_admin),  # noqa: B008
+    session: Session = Depends(get_db),  # noqa: B008
+) -> ParsinaHistorySyncRunOut:
+    options = payload or ParsinaHistorySyncIn()
+    service = ParsinaHistorySyncService(session)
+    try:
+        service.acquire()
+    except HistorySyncNotConfiguredError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from None
+    except HistorySyncBusyError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
+    threading.Thread(
+        target=_run_history_manual,
+        args=(options.lookback_days, options.force_details),
+        name="parsina-history-sync-manual",
+        daemon=True,
+    ).start()
+    return ParsinaHistorySyncRunOut(status="running", message="همگام‌سازی سوابق پارسینا آغاز شد")
 
 
 __all__ = ["router"]

@@ -12,6 +12,15 @@ from app.models.competitor import (
     CompetitorSyncState,
 )
 from app.models.parsina import ParsinaSyncState
+from app.models.parsina_history import (
+    HISTORY_SYNC_STATE_ID,
+    ParsinaHistorySyncState,
+    ParsinaInvoice,
+    ParsinaInvoiceLine,
+    ParsinaWarehouseDoc,
+    ParsinaWarehouseDocLine,
+    ProductStockSnapshot,
+)
 from app.models.sessions import AdminSession
 from app.models.settings import Setting
 from app.models.suggested_price import SuggestedPriceFormula
@@ -30,8 +39,15 @@ __all__ = [
     "CompetitorPriceObservation",
     "CompetitorStoreCooldown",
     "CompetitorSyncState",
+    "HISTORY_SYNC_STATE_ID",
+    "ParsinaHistorySyncState",
+    "ParsinaInvoice",
+    "ParsinaInvoiceLine",
     "ParsinaSyncState",
+    "ParsinaWarehouseDoc",
+    "ParsinaWarehouseDocLine",
     "Product",
+    "ProductStockSnapshot",
     "SaleType",
     "Setting",
     "SuggestedPriceFormula",

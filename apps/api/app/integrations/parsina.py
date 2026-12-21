@@ -584,6 +584,33 @@ class ParsinaClient:
         body = self._request("GET", "/BaseInfo/SaleTypes")
         return sale_type_rows(self._data_list(body))
 
+    def warehouses(self) -> list[dict[str, Any]]:
+        """Raw `/BaseInfo/GetWares` rows (id, code, Title)."""
+        rows: list[Any] = self._data_list(self._request("GET", "/BaseInfo/GetWares"))
+        return [row for row in rows if isinstance(row, dict)]
+
+    def warehouse_receipts(
+        self,
+        *,
+        from_date: str | None = None,
+        to_date: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Raw `/WhrsReceipt` rows with embedded `Details[]` (includes sale returns)."""
+        params = {k: v for k, v in (("fromDate", from_date), ("toDate", to_date)) if v}
+        rows: list[Any] = self._data_list(self._request("GET", "/WhrsReceipt", params=params))
+        return [row for row in rows if isinstance(row, dict)]
+
+    def warehouse_drafts(
+        self,
+        *,
+        from_date: str | None = None,
+        to_date: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Raw `/WhrsDraft` rows with embedded `Details[]` (includes purchase returns)."""
+        params = {k: v for k, v in (("fromDate", from_date), ("toDate", to_date)) if v}
+        rows: list[Any] = self._data_list(self._request("GET", "/WhrsDraft", params=params))
+        return [row for row in rows if isinstance(row, dict)]
+
 
 # ── SHARED CLIENT + BATCHED DETAILS ──────────────────────────
 

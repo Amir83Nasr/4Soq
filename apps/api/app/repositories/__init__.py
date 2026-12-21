@@ -11,6 +11,15 @@ from app.repositories.backups import BackupRepository
 from app.repositories.catalog import CategoryRepository, SaleTypeRepository
 from app.repositories.competitor import CompetitorRepository
 from app.repositories.competitor_sync import CompetitorSyncStateRepository
+from app.repositories.parsina_history import (
+    InvoiceHeaderInput,
+    InvoiceLineInput,
+    ParsinaHistoryRepository,
+    ParsinaHistorySyncStateRepository,
+    StockSnapshotInput,
+    WarehouseDocHeaderInput,
+    WarehouseDocLineInput,
+)
 from app.repositories.products import (
     SHOW_ALL_MAX,
     InventoryAlertRow,
@@ -34,8 +43,12 @@ __all__ = [
     "CategoryRepository",
     "CompetitorRepository",
     "CompetitorSyncStateRepository",
+    "InvoiceHeaderInput",
+    "InvoiceLineInput",
     "InventoryAlertRow",
     "InventorySnapshotRow",
+    "ParsinaHistoryRepository",
+    "ParsinaHistorySyncStateRepository",
     "ProductFilters",
     "PurchaseCatalogRow",
     "ProductRepository",
@@ -43,6 +56,9 @@ __all__ = [
     "SaleTypeRepository",
     "SHOW_ALL_MAX",
     "SettingsRepository",
+    "StockSnapshotInput",
     "SuggestedPriceFormulaRepository",
     "SyncStateRepository",
+    "WarehouseDocHeaderInput",
+    "WarehouseDocLineInput",
 ]

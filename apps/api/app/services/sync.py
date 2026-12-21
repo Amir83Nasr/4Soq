@@ -280,6 +280,13 @@ class ProductSyncService:
         deactivated = 0
         if self._source.is_full_catalog:
             deactivated = self._products.deactivate_missing(ids)
+        self._session.flush()
+        try:
+            from app.services.parsina_history import record_daily_stock_snapshot
+
+            record_daily_stock_snapshot(self._session)
+        except Exception:  # noqa: BLE001 — snapshot must never break catalog sync
+            log.warning("daily stock snapshot failed", exc_info=True)
         self._session.commit()
         return SyncResult(
             processed=len(rows),

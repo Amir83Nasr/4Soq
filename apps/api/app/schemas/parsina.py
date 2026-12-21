@@ -1,6 +1,6 @@
 """Parsina integration connection and product cardex schemas."""
 
-from datetime import date
+from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -91,3 +91,35 @@ class ProductCardexOut(BaseModel):
     pricing_mode: PricingMode | None = Field(
         default=None, description="Current pricing mode of the product."
     )
+
+
+class ParsinaHistorySyncIn(BaseModel):
+    """Trigger payload for mirroring Parsina invoices, warehouse docs, and snapshots."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    lookback_days: int = Field(default=120, ge=1, le=365)
+    force_details: bool = Field(default=False)
+
+
+class ParsinaHistorySyncRunOut(BaseModel):
+    status: str = "running"
+    message: str
+
+
+class ParsinaHistorySyncStatusOut(BaseModel):
+    configured: bool
+    running: bool
+    running_since: datetime | None = None
+    last_attempt_at: datetime | None = None
+    last_success_at: datetime | None = None
+    last_error: str | None = None
+    last_sale_invoices: int = 0
+    last_purchase_invoices: int = 0
+    last_warehouse_docs: int = 0
+    last_snapshots: int = 0
+    synced_from_date: date | None = None
+    synced_to_date: date | None = None
+    stock_snapshot_days: int = 0
+    stored_sale_invoices: int = 0
+    stored_purchase_invoices: int = 0

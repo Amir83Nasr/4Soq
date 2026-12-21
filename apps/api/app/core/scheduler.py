@@ -21,6 +21,7 @@ from app.services.competitor_sync import (
     competitor_sync_due,
     run_scheduled_competitor_sync,
 )
+from app.services.parsina_history import run_scheduled_history_sync
 from app.services.sync import run_scheduled_sync
 
 log = logging.getLogger("charsooq.scheduler")
@@ -49,6 +50,7 @@ class SyncScheduler:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._competitor_thread: threading.Thread | None = None
+        self._history_thread: threading.Thread | None = None
 
     def start(self) -> None:
         app_settings = get_settings()
@@ -120,6 +122,17 @@ class SyncScheduler:
                         daemon=True,
                     )
                     self._competitor_thread.start()
+                running_history = (
+                    self._history_thread is not None and self._history_thread.is_alive()
+                )
+                if not running_history:
+                    self._history_thread = threading.Thread(
+                        target=run_scheduled_history_sync,
+                        kwargs={"session_factory": self._session_factory},
+                        name="parsina-history-sync-scheduled",
+                        daemon=True,
+                    )
+                    self._history_thread.start()
             except Exception:  # noqa: BLE001 — a bad tick must not kill the loop
                 log.exception("scheduled sync tick crashed")
             self._stop.wait(TICK_SECONDS)
