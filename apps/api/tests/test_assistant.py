@@ -741,3 +741,60 @@ def test_scoped_analysis_computes_monthly_trend_and_order_plan() -> None:
     assert item["suggested_order_qty_90d"] == 25
     assert item["priority"] == "limited_order"
     assert item["last_purchase_qty"] == 20.0
+    # Null fields are omitted from scoped product rows to keep prompts compact.
+    assert all(value is not None for value in item.values())
+    assert all(
+        all(value is not None for value in row.values())
+        for bucket in (
+            "out_of_stock_products",
+            "low_stock_products",
+            "slow_or_excess_products",
+            "new_products",
+        )
+        for row in scoped[bucket]
+    )
+
+
+def test_assistant_build_context_fetches_each_report_window_once(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Dashboard, sales, purchase, and scoped builders share one memoized report cache."""
+    from app.core import config
+    from app.services.assistant import AssistantService
+    from app.services.reports import ReportService
+
+    _seed_panel(client)
+    monkeypatch.setenv("APP_ENV", "development")
+    config.get_settings.cache_clear()
+    calls: list[tuple[str, date, date]] = []
+    original_get = ReportService.get
+
+    def counting_get(self: ReportService, **kwargs: Any) -> Any:
+        result = original_get(self, **kwargs)
+        calls.append((str(kwargs["kind"]), result.from_date, result.to_date))
+        return result
+
+    monkeypatch.setattr(ReportService, "get", counting_get)
+    header_calls = 0
+    original_headers = ReportService.header_totals
+
+    def counting_headers(self: ReportService, **kwargs: Any) -> Any:
+        nonlocal header_calls
+        header_calls += 1
+        return original_headers(self, **kwargs)
+
+    monkeypatch.setattr(ReportService, "header_totals", counting_headers)
+
+    try:
+        with Session(get_engine()) as session:
+            ctx = AssistantService(session).build_context("برنامه‌ریزی سفارش سه ماه آینده")
+    finally:
+        config.get_settings.cache_clear()
+
+    assert ctx["requested_period"]["days"] == 90
+    assert ctx["activity"]["configured"] is True
+    # Each (kind, from_date, to_date) window is fetched at most once via super().get.
+    assert len(calls) == len(set(calls)), f"Duplicate report fetches detected: {calls}"
+    assert len(calls) == 4
+    # Previous-period header totals are answered from the cached window directly.
+    assert header_calls == 0

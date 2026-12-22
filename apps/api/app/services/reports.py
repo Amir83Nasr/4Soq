@@ -998,8 +998,8 @@ def _purchase_sections(
 class ReportAnalysisService:
     """Bounded, privacy-safe context for the report AI analysis."""
 
-    def __init__(self, session: Session) -> None:
-        self._reports = ReportService(session)
+    def __init__(self, session: Session, *, reports: ReportService | None = None) -> None:
+        self._reports = reports if reports is not None else ReportService(session)
         self._products = ProductRepository(session)
 
     def _purchase_plan(

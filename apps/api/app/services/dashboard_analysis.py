@@ -110,8 +110,9 @@ def _metrics(report: ReportOut | None, *, amount: int | None) -> dict[str, Any]:
 
 
 class DashboardAnalysisService:
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, *, reports: ReportService | None = None) -> None:
         self._session = session
+        self._reports = reports
 
     def _category_analysis(
         self,
@@ -436,7 +437,7 @@ class DashboardAnalysisService:
         )
         previous_available = activity.configured and previous.configured
 
-        reports = ReportService(self._session)
+        reports = self._reports if self._reports is not None else ReportService(self._session)
         sale_current: ReportOut | None = None
         purchase_current: ReportOut | None = None
         if include_details and activity.configured:

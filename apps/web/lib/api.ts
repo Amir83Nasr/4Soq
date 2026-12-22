@@ -75,8 +75,9 @@ const REQUEST_TIMEOUT_MS = 15_000
 const UPLOAD_TIMEOUT_MS = 10 * 60_000
 // An AI reply may include reasoning tokens; give the provider room to answer.
 const AI_TEST_TIMEOUT_MS = 120_000
-// Streaming may run past the buffered timeout; the abort signal still stops it.
-const AI_STREAM_TIMEOUT_MS = 180_000
+// Slightly above the API's 300s stream ceiling and Next proxyTimeout (300s) so
+// the backend emits its own terminal error frame before the browser gives up.
+const AI_STREAM_TIMEOUT_MS = 320_000
 // Competitor page checks wait for each store's politeness slot and walk
 // redirects, so a synchronous per-product check can outlast the default.
 const COMPETITOR_CHECK_TIMEOUT_MS = 180_000

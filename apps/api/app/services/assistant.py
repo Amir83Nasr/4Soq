@@ -26,7 +26,7 @@ from urllib.parse import quote
 
 from sqlalchemy.orm import Session
 
-from app.core.top_groups import brand_of, normalize_group_name
+from app.core.top_groups import TopGroup, brand_of, normalize_group_name
 from app.integrations.openai_compatible import AIMessage
 from app.models import Category, Product
 from app.repositories import (
@@ -46,10 +46,16 @@ from app.repositories import (
 from app.schemas.ai import AssistantChatMessageIn
 from app.schemas.competitor import CompetitorPriceOut
 from app.schemas.dashboard import CatalogSectionOut
-from app.schemas.reports import ReportOut, ReportProductOut
+from app.schemas.reports import ReportKind, ReportOut, ReportProductOut, ReportView
 from app.services.ai import AIService, AIStream
 from app.services.analysis_prompts import assistant_system_prompt
-from app.services.cardex import MAX_CUSTOM_RANGE_DAYS, TEHRAN_OFFSET, jalali_date
+from app.services.cardex import (
+    MAX_CUSTOM_RANGE_DAYS,
+    TEHRAN_OFFSET,
+    available_periods,
+    jalali_date,
+    select_window,
+)
 from app.services.competitor import STORE_LABELS, CompetitorService
 from app.services.dashboard import DashboardService
 from app.services.dashboard_analysis import DashboardAnalysisService
@@ -60,6 +66,8 @@ from app.services.reports import (
     PURCHASE_TARGET_COVER_DAYS,
     ReportAnalysisService,
     ReportService,
+    aggregate_breakdown,
+    aggregate_products,
 )
 from app.services.settings import SettingsService
 
@@ -736,6 +744,69 @@ def _fresh_min_competitor_price(prices: Sequence[CompetitorPriceOut]) -> int | N
     return min(amounts) if amounts else None
 
 
+def _compact_row(row: dict[str, Any], keys: tuple[str, ...] | None = None) -> dict[str, Any]:
+    """Drop None values (and optionally project keys) to keep context prompts lean."""
+    if keys is None:
+        return {key: value for key, value in row.items() if value is not None}
+    return {key: row[key] for key in keys if row.get(key) is not None}
+
+
+_OOS_KEYS: tuple[str, ...] = (
+    "name",
+    "sku",
+    "brand",
+    "group",
+    "stock",
+    "price_toman",
+    "buy_price_toman",
+    "period_sold_qty",
+    "monthly_avg_sales_qty",
+    "last_purchase_date",
+    "last_purchase_qty",
+    "priority",
+    "suggested_order_qty_90d",
+)
+_LOW_STOCK_KEYS: tuple[str, ...] = (
+    "name",
+    "sku",
+    "brand",
+    "group",
+    "stock",
+    "stock_cover_days",
+    "price_toman",
+    "period_sold_qty",
+    "monthly_avg_sales_qty",
+    "last_purchase_date",
+    "priority",
+    "suggested_order_qty_90d",
+)
+_SLOW_KEYS: tuple[str, ...] = (
+    "name",
+    "sku",
+    "brand",
+    "group",
+    "stock",
+    "stock_value_toman",
+    "stock_cover_days",
+    "period_sold_qty",
+    "last_purchase_date",
+    "last_purchase_qty",
+    "priority",
+)
+_NEW_KEYS: tuple[str, ...] = (
+    "name",
+    "sku",
+    "brand",
+    "group",
+    "stock",
+    "price_toman",
+    "created_at",
+    "period_sold_qty",
+    "group_avg_sold_qty",
+    "priority",
+)
+
+
 def _build_scoped_analysis(
     *,
     products: Sequence[Product],
@@ -1077,11 +1148,11 @@ def _build_scoped_analysis(
         },
         "monthly_breakdown": [scoped_months[k] for k in sorted(scoped_months)],
         "by_brand": by_brand,
-        "out_of_stock_products": out_of_stock_list,
-        "low_stock_products": low_stock_list,
-        "slow_or_excess_products": slow_or_excess_list,
-        "new_products": new_products,
-        "order_plan": order_plan,
+        "out_of_stock_products": [_compact_row(r, _OOS_KEYS) for r in out_of_stock_list],
+        "low_stock_products": [_compact_row(r, _LOW_STOCK_KEYS) for r in low_stock_list],
+        "slow_or_excess_products": [_compact_row(r, _SLOW_KEYS) for r in slow_or_excess_list],
+        "new_products": [_compact_row(r, _NEW_KEYS) for r in new_products],
+        "order_plan": [_compact_row(r) for r in order_plan],
         "forecast_note": (
             f"پیش‌بینی تقاضای ۳ ماه آینده بر پایه نرخ فروش خطی {days} روز اخیر محاسبه شده و "
             "شامل فصلی‌بودن (مثل شب عید) یا سفارش‌های خرید باز نیست."
@@ -1237,6 +1308,140 @@ def _compact_sales_report(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+class _RequestReportCache(ReportService):
+    """Request-scoped memoized ReportService that prefers persisted PostgreSQL history.
+
+    One assistant turn touches the same sale/purchase/previous windows across
+    DashboardAnalysisService, ReportAnalysisService, the purchase plan, and
+    scoped brand analytics. Reusing each window once avoids repeated Parsina
+    detail scans (and prevents thrashing the 512-entry shared HTTP cache).
+    """
+
+    def __init__(self, session: Session) -> None:
+        super().__init__(session)
+        self._cache: dict[tuple[ReportKind, date, date], ReportOut] = {}
+        self._category_map: tuple[dict[int, str], dict[str, str]] | None = None
+
+    def _with_breakdown(self, report: ReportOut) -> ReportOut:
+        if report.breakdown or not any(invoice.lines for invoice in report.invoices):
+            return report
+        if self._category_map is None:
+            self._category_map = self.category_lookup()
+        external_categories, sku_categories = self._category_map
+        breakdown = aggregate_breakdown(
+            report.invoices,
+            external_categories=external_categories,
+            sku_categories=sku_categories,
+        )
+        return report.model_copy(update={"breakdown": breakdown})
+
+    def seed(self, report: ReportOut) -> ReportOut:
+        enriched = self._with_breakdown(report)
+        self._cache[(report.kind, report.from_date, report.to_date)] = enriched
+        return enriched
+
+    @staticmethod
+    def _project(base: ReportOut, *, period: str, view: ReportView) -> ReportOut:
+        return base.model_copy(
+            update={
+                "period": period,
+                "view": view,
+                "invoices": base.invoices if view == "invoice" else [],
+                "products": base.products if view == "product" else [],
+            }
+        )
+
+    def get_full(
+        self,
+        *,
+        kind: ReportKind,
+        period: str = "30_days",
+        from_date: date | None = None,
+        to_date: date | None = None,
+    ) -> ReportOut:
+        """Return a cached ReportOut with both `invoices` and `products` populated."""
+        today = (datetime.now(UTC) + TEHRAN_OFFSET).date()
+        window = select_window(
+            period,
+            periods=available_periods(today=today),
+            from_date=from_date,
+            to_date=to_date,
+        )
+        key = (kind, window.from_date, window.to_date)
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached
+        fetched = super().get(
+            kind=kind,
+            period="custom",
+            from_date=window.from_date,
+            to_date=window.to_date,
+            view="invoice",
+        )
+        enriched = fetched.model_copy(update={"products": aggregate_products(fetched.invoices)})
+        self._cache[key] = enriched
+        return enriched
+
+    def get(
+        self,
+        *,
+        kind: ReportKind,
+        period: str = "30_days",
+        from_date: date | None = None,
+        to_date: date | None = None,
+        sale_type_id: int | None = None,
+        top_group: TopGroup | None = None,
+        q: str = "",
+        view: ReportView = "invoice",
+    ) -> ReportOut:
+        if sale_type_id is not None or top_group is not None or q.strip():
+            return super().get(
+                kind=kind,
+                period=period,
+                from_date=from_date,
+                to_date=to_date,
+                sale_type_id=sale_type_id,
+                top_group=top_group,
+                q=q,
+                view=view,
+            )
+        today = (datetime.now(UTC) + TEHRAN_OFFSET).date()
+        window = select_window(
+            period,
+            periods=available_periods(today=today),
+            from_date=from_date,
+            to_date=to_date,
+        )
+        enriched = self.get_full(
+            kind=kind,
+            period=window.key,
+            from_date=window.from_date,
+            to_date=window.to_date,
+        )
+        return self._project(enriched, period=window.key, view=view)
+
+    def header_totals(
+        self,
+        *,
+        kind: ReportKind,
+        from_date: date,
+        to_date: date,
+        sale_type_id: int | None = None,
+    ) -> tuple[bool, int | None, int | None]:
+        if sale_type_id is None:
+            cached = self._cache.get((kind, from_date, to_date))
+            if cached is not None:
+                if not cached.configured:
+                    return False, None, None
+                return True, cached.totals.amount, cached.totals.invoice_count
+        return super().header_totals(
+            kind=kind,
+            from_date=from_date,
+            to_date=to_date,
+            sale_type_id=sale_type_id,
+        )
+
+
 class AssistantService:
     """Builds the live panel context and starts one streamed chat reply."""
 
@@ -1387,7 +1592,52 @@ class AssistantService:
             latest_query, today=current_day
         )
 
-        analysis = DashboardAnalysisService(self._session).build(
+        # Preload uncapped persisted invoices from PostgreSQL FIRST so every
+        # downstream report builder reuses them (and live Parsina windows are
+        # fetched at most once across dashboard, sales, purchase, and scoped).
+        window = select_window(
+            period,
+            periods=available_periods(today=current_day),
+            from_date=from_date,
+            to_date=to_date,
+        )
+        window_start, window_end = window.from_date, window.to_date
+        prev_days = (window_end - window_start).days + 1
+        prev_to = window_start - timedelta(days=1)
+        prev_from = prev_to - timedelta(days=prev_days - 1)
+
+        history_repo = ParsinaHistoryRepository(self._session)
+        history_service = ParsinaHistorySyncService(self._session)
+        history_state = ParsinaHistorySyncStateRepository(self._session).get()
+        coverage_map = history_repo.invoice_coverage()
+
+        cached_reports = _RequestReportCache(self._session)
+        persisted_sale = history_service.load_report_out(
+            kind="sale", period=period, from_date=window_start, to_date=window_end
+        )
+        persisted_purchase = history_service.load_report_out(
+            kind="purchase", period=period, from_date=window_start, to_date=window_end
+        )
+        persisted_prev = (
+            history_service.load_report_out(
+                kind="sale", period="custom", from_date=prev_from, to_date=prev_to
+            )
+            if persisted_sale is not None
+            else None
+        )
+        persisted_prev_purchase = history_service.load_report_out(
+            kind="purchase", period="custom", from_date=prev_from, to_date=prev_to
+        )
+        if persisted_sale is not None:
+            cached_reports.seed(persisted_sale)
+        if persisted_purchase is not None:
+            cached_reports.seed(persisted_purchase)
+        if persisted_prev is not None:
+            cached_reports.seed(persisted_prev)
+        if persisted_prev_purchase is not None:
+            cached_reports.seed(persisted_prev_purchase)
+
+        analysis = DashboardAnalysisService(self._session, reports=cached_reports).build(
             period=period,
             from_date=from_date,
             to_date=to_date,
@@ -1405,7 +1655,7 @@ class AssistantService:
         sale_prev_raw: ReportOut | None = None
         purchase_raw: ReportOut | None = None
         if analysis["activity"]["configured"]:
-            report_analysis = ReportAnalysisService(self._session)
+            report_analysis = ReportAnalysisService(self._session, reports=cached_reports)
             sales_full = report_analysis.build(
                 kind="sale",
                 period=period,
@@ -1421,31 +1671,24 @@ class AssistantService:
             sales_report_data = _compact_sales_report(sales_full)
             purchase_plan_data = _compact_purchase_plan(purchase_full.get("purchase_plan"))
 
-            reports = ReportService(self._session)
-            sale_raw = reports.get(
+            sale_raw = cached_reports.get_full(
                 kind="sale",
                 period=period,
                 from_date=from_date,
                 to_date=to_date,
-                view="product",
             )
-            purchase_raw = reports.get(
+            purchase_raw = cached_reports.get_full(
                 kind="purchase",
                 period=period,
                 from_date=from_date,
                 to_date=to_date,
-                view="product",
             )
             if sale_raw.configured:
-                days = (sale_raw.to_date - sale_raw.from_date).days + 1
-                prev_to = sale_raw.from_date - timedelta(days=1)
-                prev_from = prev_to - timedelta(days=days - 1)
-                sale_prev_raw = reports.get(
+                sale_prev_raw = cached_reports.get_full(
                     kind="sale",
                     period="custom",
                     from_date=prev_from,
                     to_date=prev_to,
-                    view="product",
                 )
 
         sections = DashboardService(self._session).catalog_breakdown()
@@ -1456,33 +1699,11 @@ class AssistantService:
         )
         matched_cat_names = [cat.name for cat in categories if cat.id in matched_cat_ids]
 
-        # Prefer uncapped persisted invoices from PostgreSQL whenever they cover
-        # the requested window (bypasses the 200-invoice live-scan cap).
-        window_start = current_day - timedelta(days=int(analysis["activity"]["period"]["days"]) - 1)
-        window_end = current_day
-        if period == "custom" and from_date is not None and to_date is not None:
-            window_start, window_end = from_date, to_date
-        history_repo = ParsinaHistoryRepository(self._session)
-        history_service = ParsinaHistorySyncService(self._session)
-        history_state = ParsinaHistorySyncStateRepository(self._session).get()
-        coverage_map = history_repo.invoice_coverage()
-        persisted_sale = history_service.load_report_out(
-            kind="sale", period=period, from_date=window_start, to_date=window_end
-        )
-        persisted_purchase = history_service.load_report_out(
-            kind="purchase", period=period, from_date=window_start, to_date=window_end
-        )
         if persisted_sale is not None:
             sale_raw = persisted_sale
             data_quality["sales_details_available"] = True
             notes = [n for n in notes if "سقف ۲۰۰ فاکتور" not in n]
             data_quality["notes"] = notes
-            prev_days = (window_end - window_start).days + 1
-            prev_to = window_start - timedelta(days=1)
-            prev_from = prev_to - timedelta(days=prev_days - 1)
-            persisted_prev = history_service.load_report_out(
-                kind="sale", period="custom", from_date=prev_from, to_date=prev_to
-            )
             if persisted_prev is not None:
                 sale_prev_raw = persisted_prev
         if persisted_purchase is not None:

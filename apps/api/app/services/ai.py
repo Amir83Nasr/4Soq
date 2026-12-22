@@ -45,7 +45,10 @@ log = logging.getLogger("charsooq.ai")
 
 DEFAULT_AI_BASE_URL = "https://api.gapgpt.ir/v1"
 DEFAULT_AI_MODEL_ID = "gapgpt-deepseek-v4.1-flash"
-AI_TIMEOUT_SECONDS = 90.0
+# Per-operation HTTP timeout for the upstream provider. Reasoning models and
+# large analytical contexts can pause before emitting the first chunk; keep it
+# below the 300s stream ceiling while avoiding premature read timeouts.
+AI_TIMEOUT_SECONDS = 120.0
 # Some OpenAI-compatible gateways occasionally open a 200 SSE response and
 # finish it without a single content delta. Retrying a stream that produced
 # no text is safe (nothing was shown yet) and turns a visible failure into a
